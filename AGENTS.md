@@ -5,6 +5,7 @@ Warden runs Trivy, Semgrep, Gitleaks and optional OWASP ZAP over a project, merg
 ## Commands
 
 - End-to-end verification with kept evidence: `.agents/skills/verify-warden/scripts/verify.sh all` (gate, then `warden` on a vulnerable and a clean throwaway project; see `.agents/skills/verify-warden/SKILL.md`).
+- Skills live in `.agents/skills/<name>/`, which Codex and other agents read. Claude Code reads only `.claude/skills/`, so each skill also has a relative symlink there, `.claude/skills/<name>` -> `../../.agents/skills/<name>`. A new skill needs both.
 - Install as CI does: `uv sync --locked`
 - Pre-PR gate, CI's `quality` job in order. `uv lock --check` stands in for CI's `UV_LOCKED=1`, which fails on a `uv.lock` that drifted from `pyproject.toml` where a local `uv run` relocks silently:
 
