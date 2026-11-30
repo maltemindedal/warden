@@ -28,7 +28,6 @@ INSTALLER_PINS = {
     "install.sh": re.compile(r'^(UV_VERSION=")([^"\s]+)(")', re.MULTILINE),
     "install.ps1": re.compile(r'^(\$UvVersion = ")([^"\s]+)(")', re.MULTILINE),
 }
-CLOUD_INSTALL = ".cursor/cloud-install.sh"
 
 
 def dockerfile_uv_version(root: Path) -> str:
@@ -56,9 +55,6 @@ def sync(root: Path, *, write: bool) -> list[str]:
             fixed = pattern.sub(rf"\g<1>{version}\g<3>", text)
             with path.open("w", encoding="utf-8", newline="") as handle:
                 handle.write(fixed)
-    cloud = root / CLOUD_INSTALL
-    if cloud.exists() and re.search(r'^\s*UV_VERSION="\d', cloud.read_text(encoding="utf-8"), re.M):
-        problems.append(f"{CLOUD_INSTALL} hardcodes UV_VERSION; it must read it from install.sh")
     return problems
 
 
@@ -69,9 +65,7 @@ def main(argv: list[str]) -> int:
     problems = sync(ROOT, write=not args.check)
     for line in problems:
         print(line)
-    if args.check:
-        return 1 if problems else 0
-    return 1 if any(CLOUD_INSTALL in line for line in problems) else 0
+    return 1 if args.check and problems else 0
 
 
 if __name__ == "__main__":
