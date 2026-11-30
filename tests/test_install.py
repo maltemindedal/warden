@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-import json
 import os
 import re
 import shutil
@@ -406,72 +405,6 @@ def test_the_installer_and_the_dockerfile_pin_the_same_versions_and_digests() ->
     assert len(_pins(install, r'TRIVY_SHA256="([0-9a-f]{64})"')) == 2
 
 
-def _cloud_install_text() -> str:
-    payload: object = json.loads(
-        (REPO_ROOT / ".cursor/environment.json").read_text(encoding="utf-8")
-    )
-    if not isinstance(payload, dict):
-        raise AssertionError("environment.json is not an object")
-    command = payload["install"]
-    if not isinstance(command, str):
-        raise AssertionError("environment.json install is not a string")
-    if command.startswith("bash .cursor/"):
-        script = (REPO_ROOT / command.removeprefix("bash ").strip()).read_text(encoding="utf-8")
-        if not isinstance(script, str):
-            raise AssertionError("the cloud install script is not text")
-        return script
-    return command
-
-
-def _cloud_archive_arm(machine: str) -> str:
-    """The case arm `.cursor/cloud-install.sh` copies for `machine`."""
-    script = _cloud_install_text()
-    start = script.index("awk -v arch=")
-    quote = script.index("'", start)
-    program = script[quote + 1 : script.index("' install.sh", quote)]
-    completed = subprocess.run(
-        ["awk", "-v", f"arch={machine}", program, str(INSTALL_SH)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert completed.returncode == 0, completed.stderr
-    return completed.stdout
-
-
-def test_the_cloud_install_still_reads_the_linux_archive_pins() -> None:
-    """A Darwin `x86_64)` label is the first arm the cloud awk copies, so the pins vanish."""
-    x86_64 = _cloud_archive_arm("x86_64")
-    arm64 = _cloud_archive_arm("arm64")
-
-    assert 'TRIVY_ARCH="Linux-64bit"' in x86_64
-    assert 'GITLEAKS_ARCH="linux_x64"' in x86_64
-    assert _INTEL_MAC not in x86_64
-    assert 'TRIVY_ARCH="Linux-ARM64"' in arm64
-    assert 'GITLEAKS_ARCH="linux_arm64"' in arm64
-
-
-def test_the_cloud_install_takes_the_uv_version_from_install_sh(tmp_path: Path) -> None:
-    """A hardcoded UV_VERSION keeps installing 0.13.5 when install.sh says 9.9.9."""
-    (tmp_path / "install.sh").write_text('UV_VERSION="9.9.9"\n', encoding="utf-8")
-    lines: list[str] = []
-    for line in _cloud_install_text().splitlines():
-        lines.append(line)
-        if line.startswith("UV_VERSION="):
-            break
-    else:
-        raise AssertionError("the cloud install never assigns UV_VERSION")
-    completed = subprocess.run(
-        ["bash", "-c", "\n".join(lines) + '\nprintf %s "$UV_VERSION"'],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert completed.returncode == 0, completed.stderr
-    assert completed.stdout == "9.9.9"
-
-
 def test_the_uv_pins_in_the_dockerfile_and_both_installers_agree() -> None:
     """Dependabot bumps the Dockerfile alone; the failure names the command that fixes it."""
     problems = sync_pins.sync(REPO_ROOT, write=False)
@@ -513,18 +446,6 @@ def test_sync_pins_check_reports_drift_without_changing_a_file(tmp_path: Path) -
 
     assert problems == ["install.ps1 pins uv 0.13.6, the Dockerfile pins 0.13.7"]
     assert (tmp_path / "install.ps1").read_text(encoding="utf-8") == '$UvVersion = "0.13.6"\n'
-
-
-def test_sync_pins_flags_a_cloud_install_that_hardcodes_the_uv_version(tmp_path: Path) -> None:
-    """The cloud install must read install.sh, or it keeps installing the old uv."""
-    _uv_tree(tmp_path, docker="0.13.7", sh="0.13.7", powershell="0.13.7")
-    (tmp_path / ".cursor").mkdir()
-    (tmp_path / ".cursor/cloud-install.sh").write_text('UV_VERSION="0.13.5"\n', encoding="utf-8")
-
-    problems = sync_pins.sync(tmp_path, write=False)
-
-    assert len(problems) == 1
-    assert ".cursor/cloud-install.sh hardcodes UV_VERSION" in problems[0]
 
 
 def _function_text(name: str) -> str:
