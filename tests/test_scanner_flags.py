@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -53,12 +54,15 @@ def test_every_flag_warden_passes_a_scanner_is_one_the_installed_tool_documents(
     executable = shutil.which(args[0])
     if executable is None:
         pytest.skip(f"{args[0]} is not on PATH")
+    # Semgrep renders `--help` as a man page through groff when TERM names a real terminal, and
+    # the overstruck output (`----oouuttppuutt`) hides flags from the search below.
     shown = subprocess.run(
         [executable, *args[1:2], "--help"],
         capture_output=True,
         text=True,
         check=False,
         timeout=120,
+        env={**os.environ, "TERM": "dumb"},
     )
     assert shown.returncode == 0, shown.stderr
     help_text = shown.stdout + shown.stderr
