@@ -11,7 +11,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "maltemindedal" }]
-dependencies = ["rich>=13.9,<16", "semgrep>=1.185.0,<2"]
+dependencies = ["rich>=13.9,<16", "semgrep>=1.188.0,<2"]
 
 [project.scripts]
 warden = "warden.cli:main"
@@ -27,7 +27,7 @@ default-groups = ["dev"]
 # carries GHSA-hvrp-rf83-w775, GHSA-jpw9-pfvf-9f58 and GHSA-vj7q-gjh5-988w. We only use semgrep's
 # CLI scanner, never its MCP server, so the pin is overridden to a patched release. Capped below 2 because mcp 2.x
 # renamed the modules semgrep imports, so `semgrep` fails at startup on a 2.x resolve.
-# semgrep 1.173.0 through the locked 1.187.0 require mcp==1.29.0. uv.lock
+# semgrep 1.173.0 through the locked 1.188.0 require mcp==1.29.0. uv.lock
 # resolves mcp to 1.30.0 because this override replaces that pin with
 # mcp>=1.28.1,<2. To put mcp back on semgrep's requirement, use
 # `uv lock --upgrade-package mcp==1.29.0`.

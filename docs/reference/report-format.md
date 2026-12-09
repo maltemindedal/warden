@@ -115,7 +115,7 @@ becomes `UNKNOWN`.
 
 Two per-tool rules are worth knowing:
 
-- **Semgrep** 1.187.0's severity names include `CRITICAL`, `ERROR`, `WARNING`,
+- **Semgrep** 1.188.0's severity names include `CRITICAL`, `ERROR`, `WARNING`,
   `HIGH`, and `MEDIUM`. `CRITICAL` stays `CRITICAL`. `ERROR` and `HIGH` become
   `HIGH`. `WARNING` and `MEDIUM` become `MEDIUM`. A `CRITICAL`, `ERROR`, or `HIGH`
   finding fails the build.
