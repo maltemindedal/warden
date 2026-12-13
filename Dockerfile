@@ -78,12 +78,16 @@ COPY --from=uv /uv /usr/local/bin/uv
 # Fail the build here, not on the first scan, if a tool does not run on this architecture.
 RUN trivy --version && gitleaks version && uv --version
 
-# Copy Warden scripts into the image
+# Keep the locked dependencies cached when only Warden's source or packaging files change.
 WORKDIR /opt/warden
-COPY pyproject.toml uv.lock README.md LICENSE ./
-COPY src/ ./src/
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev --no-install-project
 
-RUN uv sync --locked --no-dev --no-cache \
+COPY README.md LICENSE ./
+COPY src/ ./src/
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev \
  && ln -sf /opt/warden/.venv/bin/warden /usr/local/bin/warden
 
 ENV PATH="/opt/warden/.venv/bin:${PATH}"
