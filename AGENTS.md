@@ -14,12 +14,6 @@ Warden runs Trivy, Semgrep, Gitleaks and optional OWASP ZAP over a project, merg
   ```
 
 - One test: `uv run pytest tests/test_scanners.py::test_registry_holds_the_documented_scanners_in_report_order`, or by keyword: `uv run pytest -k gitleaks`
-- For a one-off test in a throwaway checkout, run `uv sync --locked` first. This example skips a second sync, disables bytecode writes in the pytest process and skips pytest's cache (including last failures). Use ordinary pytest for repeated edits and the full gate.
-
-  ```bash
-  uv run --no-sync python -B -m pytest -p no:cacheprovider -q tests/test_scanners.py::test_registry_holds_the_documented_scanners_in_report_order
-  ```
-
 - Linux replay of the gate (Docker, about 25 s, expect exactly 4 skips: the Windows backslash test and the flag checks for Trivy, Gitleaks and Docker, which the image lacks). Off Linux, `tests/test_action.py` and the `sha256sum` tests in `tests/test_install.py` skip while CI runs them, so run this after touching `action.yml` or `install.sh`:
 
   ```bash
