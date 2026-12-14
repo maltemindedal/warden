@@ -1,19 +1,25 @@
-# Docker image and self-scan
+# Docker image checks
 
-## Sub-features
+Both steps need Docker and network access. An unavailable daemon gives
+`PASS with SKIP`. A failed build stops the step before any container runs.
 
-- `docker build` (downloads pinned Trivy and Gitleaks), then the image scans this repo, as CI's `scan` job does.
+## Scanner flags
 
-## How to get to it (user POV)
+`verify.sh flags` builds the image and runs `tests/test_scanner_flags.py`
+inside that exact image by ID. The tests mount read-only. The container
+installs the locked development dependencies into a temporary directory.
+It uses the image's Trivy, Semgrep, Gitleaks and Docker CLI on Linux, so
+the host can run macOS. Any failed or skipped flag check fails this step.
 
-`docker build -t warden:local . && docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" warden:local`
+The tests compare recorded arguments with real subcommand help. They
+check Docker's flags for ZAP without launching ZAP or mounting a socket.
 
-## Driving it with verify.sh
+## Self-scan
 
-`verify.sh image`. Without a usable Docker daemon it prints SKIP and the run
-ends `PASS with SKIP`; with Docker both commands must exit 0.
+`verify.sh image` includes the flag checks and runs the same image on the
+checkout as the caller's UID and GID. It sets `GITHUB_WORKSPACE` so the
+project config cannot select a DAST target. The strict scan must exit 0.
+New advisories against `uv.lock` can change this result.
 
-## Gotchas
-
-- The Trivy download can time out (curl exit 28); rerun.
-- New advisories against `uv.lock` turn the self-scan red with no code change.
+The verifier does not run the composite action or upload reports.
+`tests/test_action.py` runs its shell step with a Docker stub on Linux.

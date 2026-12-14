@@ -1,21 +1,34 @@
 # Security gate CLI
 
-## Sub-features
+## Installed commands without scans
 
-- `warden --project-root <dir>` runs the scanners, writes `<dir>/security_audit.json` and `<dir>/.security_reports/`, exits 1 on any Critical/High finding.
-- `--help`, and `--no-strict` on the clean run when Trivy or Gitleaks is absent (strict, the default, would exit 3). Not driven yet: exit 3 itself, `--url` (ZAP), `--config`, `warden-config`, `warden-aggregate`.
+After `doctor`, `verify.sh offline` runs the three scripts installed in
+`.venv/bin` against local fixtures.
 
-## How to get to it (user POV)
+- `warden-config` reads an explicit config outside the project. Its JSON
+  must exclude `vendor/`, disable only ZAP and leave the URL empty, even
+  though the project's own config disables every tool.
+- `warden` reads the project's config with an empty executable search path.
+  It must exit 3, explain that no scanner ran, print `AUDIT INCOMPLETE!`
+  without a pass verdict, and report no tools or findings.
+- `warden-aggregate` reads `tests/fixtures`. Expect exit 1, all four scanner
+  labels in report order and four findings with Gitleaks Critical first.
+  An empty report directory must give exit 0, no tools and no findings.
 
-`uv run warden --project-root path/to/project`, or the `bin/warden` wrappers.
+## Live static scans
 
-## Driving it with verify.sh
+`verify.sh cli` checks help and runs the default strict gate on two projects
+under the evidence directory. Semgrep fetches its rules over the network.
 
-`verify.sh cli` builds a vulnerable and a clean fixture under the artifacts
-dir. End state: vulnerable exits 1 with a High finding in its report; clean
-exits 0 and has a report.
+- The vulnerable `app.py` must produce a High or Critical finding,
+  `AUDIT FAILED!` and exit 1, even if another scanner is missing.
+- Clean code must have no High or Critical findings. With all three static
+  tools present, expect `AUDIT COMPLETE!` and exit 0. If Trivy or Gitleaks
+  is absent, expect a strict explanation, `AUDIT INCOMPLETE!`, no pass
+  verdict and exit 3. The verifier marks that coverage gap as a skip.
+- Both reports must list exactly the available static tools in report order
+  and count their findings accurately. A present tool leaving no usable
+  report fails verification.
 
-## Gotchas
-
-- Needs network: Semgrep downloads its rules.
-- With Trivy and Gitleaks absent, Warden warns and passes; only Semgrep findings are exercised here.
+`tests/test_verify.py` exercises the verifier with stand-in scanners.
+ZAP coverage comes from recorded commands and saved JSON only.
