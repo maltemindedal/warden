@@ -1,69 +1,59 @@
 ---
 name: verify-warden
-description: Verify Warden, the Trivy/Semgrep/Gitleaks/ZAP security gate CLI, by running its pre-PR gate and driving `warden --project-root` on throwaway vulnerable and clean projects. Use after changing src/, tests, the lockfile or packaging, or when you need evidence that the gate still fails and passes when it should.
+description: Verify Warden's installed commands, strict security gate, quality checks and pinned scanner flags. Use after changing src/, tests, the lockfile or packaging. Choose offline for local fixture checks without scans.
 ---
 
 # verify-warden
 
-Warden's surface is a short-lived CLI (`warden`, plus `warden-config` and
-`warden-aggregate`) and the composite `action.yml`/Docker image that wrap it.
-There is no server to keep alive: launch means `uv sync --locked`, and each
-drive is one `warden` process on a fixture directory this skill creates.
+Run from the checkout. Warden has three console scripts and a Docker image.
+There is no server to start.
 
-## Launch
+## Setup
 
 ```bash
 .agents/skills/verify-warden/scripts/verify.sh doctor
 ```
 
-`doctor` runs `uv sync --locked` and checks Python >= 3.11. Ready means the
-sync exited 0. It also reports which of semgrep, trivy, gitleaks and docker are
-present. Semgrep must be there (`uv sync` installs it) or doctor FAILs. A missing
-Trivy or Gitleaks prints a SKIP line, so the run ends `PASS with SKIP`. `cli`
-runs the same scanner check when called on its own.
+`doctor` runs `uv sync --locked`, checks for Python 3.11 or newer and Semgrep,
+and reports whether Trivy, Gitleaks and Docker are on PATH. Missing Trivy or
+Gitleaks means partial coverage. A failed setup stops `all`.
 
-## Doctor
-
-`verify.sh doctor` is read-only apart from syncing `.venv`. Run it first
-whenever a result looks odd. `all` stops if doctor fails.
-
-## Drive
+## Choose a check
 
 ```bash
-.agents/skills/verify-warden/scripts/verify.sh test     # CI quality job: lock, format, lint, ty, pytest
-.agents/skills/verify-warden/scripts/verify.sh cli      # warden on a vulnerable and a clean project
-.agents/skills/verify-warden/scripts/verify.sh image    # CI scan job (Docker); SKIP without Docker
-.agents/skills/verify-warden/scripts/verify.sh all      # doctor, test, cli, image, cleanup
+.agents/skills/verify-warden/scripts/verify.sh test     # lock, format, lint, ty, pytest
+.agents/skills/verify-warden/scripts/verify.sh offline  # installed commands on local fixtures
+.agents/skills/verify-warden/scripts/verify.sh flags    # build and check scanner help in Docker
+.agents/skills/verify-warden/scripts/verify.sh cli      # live static scans on two throwaway projects
+.agents/skills/verify-warden/scripts/verify.sh image    # flags plus strict self-scan
+.agents/skills/verify-warden/scripts/verify.sh all      # doctor, test, offline, cli, image, cleanup
 ```
 
-`cli` writes `fixtures/vulnerable/app.py` (`subprocess.call(input(), shell=True)`)
-and `fixtures/clean/app.py` under the artifacts dir, then asserts the vulnerable
-one exits 1, prints `AUDIT FAILED` and writes a `security_audit.json` with a High
-or Critical finding, and the clean one exits 0. Semgrep fetches its rules over
-the network, so `cli` needs network.
+After setup, `offline` needs no network, Docker or scanner execution. It checks
+config precedence, the default strict exit when no scanner runs, and aggregation
+of the saved reports and an empty directory.
 
-`RESULT: PASS` means every check passed. `RESULT: PASS with SKIP` means
-something (Trivy, Gitleaks or the Docker image when absent) was not exercised; say so in the PR.
+`flags` needs Docker and network for the build and locked test dependencies.
+It only checks executable help. Both `cli` and `image` run scanners that fetch
+rules or databases. Use `all` only when those scans are appropriate. Keep ZAP
+coverage to recorded commands and saved reports. Never supply a target URL.
 
-## Evidence
+## Results and evidence
 
-Every step leaves `<name>.cmd`, `.stdout`, `.stderr` and `.exit` under
-`/tmp/warden-verify/<run-id>/` (override with `VERIFY_RUN` or
-`VERIFY_ARTIFACTS`). Fixture projects and their `security_audit.json` and
-`.security_reports/` stay there too. Quote the `RESULT:` line, the pytest
-summary and the finding counts, not a paraphrase.
+- `RESULT: PASS` covers the requested step.
+- `RESULT: PASS with SKIP` means a host tool, pytest case or Docker step was
+  skipped. Report the reasons. A clean fixture with missing tools must exit 3.
+- `RESULT: FAIL` includes unexpected exits, mismatched JSON and any skipped
+  flag test inside the image. A missing Docker daemon skips the whole image step.
 
-Proof standard: drive the real `warden` entry point on real files. Without
-Trivy and Gitleaks Warden prints warnings and still passes, so the vulnerable
-fixture relies on Semgrep; a Trivy or Gitleaks change needs `image` (or those
-tools on PATH) to be verified.
+Each run prints its private evidence directory under `TMPDIR` (default
+`/tmp`). Each recorded command leaves `.cmd`, `.stdout`, `.stderr` and
+`.exit` files there alongside the CLI fixtures and offline reports.
+Set `VERIFY_RUN` for `/tmp/warden-verify/<run-id>/` or `VERIFY_ARTIFACTS`
+for a specific directory. The latter takes precedence. Give concurrent
+runs distinct overrides. The image self-scan writes its reports in the
+checkout, so use separate worktrees for concurrent self-scans.
+Quote the result, pytest summaries, skips and finding counts from the
+`*-json.stdout` checks. Cleanup leaves the evidence in place.
 
-## Cleanup
-
-`verify.sh cleanup` starts nothing long-lived and deletes nothing: evidence
-stays in the artifacts dir. Remove old runs by hand with
-`rm -rf /tmp/warden-verify/<run-id>`.
-
-## Feature map
-
-See [features/README.md](features/README.md).
+See the [feature map](features/README.md) for expectations and limits.

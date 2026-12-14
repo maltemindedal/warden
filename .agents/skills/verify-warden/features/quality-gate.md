@@ -1,18 +1,12 @@
 # Pre-PR quality gate
 
-## Sub-features
+Run `doctor` first to sync the locked environment. Then `verify.sh test`
+checks the lock, Ruff formatting, Ruff lint, ty and pytest in order.
+It uses `uv run --no-sync` to avoid silently relocking. Each command must
+exit 0.
 
-- `uv lock --check`, `ruff format --check`, `ruff check`, `ty check`, `pytest`, the order CI's `quality` job uses.
-
-## How to get to it (user POV)
-
-A contributor runs the gate in `AGENTS.md` before opening a PR.
-
-## Driving it with verify.sh
-
-`verify.sh test`. Each step must exit 0; the pytest summary line is printed
-(on Linux expect exactly 1 skip, as `AGENTS.md` says).
-
-## Gotchas
-
-- A plain `uv run` relocks silently; the script uses `--no-sync` after `doctor` and checks the lock with `uv lock --check`.
+Pytest skip reasons appear in `pytest.stdout` and in the verifier output.
+Skips give `PASS with SKIP`. Counts depend on the platform and installed
+executables. The four expected skips in `AGENTS.md` apply specifically to
+its slim Linux replay. Off Linux, check the action and installer gaps with
+that replay. Use `flags` for the separate no-skips check in Warden's image.

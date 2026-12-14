@@ -80,6 +80,7 @@ When a reviewer corrects an agent, fix the mistake and add its rule here. A rule
 | `uv.lock` matches `pyproject.toml` | `uv lock --check`, CI's `UV_LOCKED=1` |
 | Claims in commit messages and PRs are only what you ran | prose only: no check can tell a true claim from a false one |
 | Regression tests are mutation-checked | prose only |
+| Concurrent verifier runs keep separate, private evidence directories by default | `tests/test_verify.py` |
 | Tests inject through `RecordingRunner`, never `unittest.mock` | prose only |
 | `install.sh` and `bin/warden*` stay mode `100755` | prose only |
 
