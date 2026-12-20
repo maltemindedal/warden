@@ -23,7 +23,7 @@ Gitleaks means partial coverage. A failed setup stops `all`.
 ```bash
 .agents/skills/verify-warden/scripts/verify.sh test     # lock, format, lint, ty, pytest
 .agents/skills/verify-warden/scripts/verify.sh offline  # installed commands on local fixtures
-.agents/skills/verify-warden/scripts/verify.sh flags    # build and check scanner help in Docker
+.agents/skills/verify-warden/scripts/verify.sh flags    # check scanner help and a Gitleaks fixture in Docker
 .agents/skills/verify-warden/scripts/verify.sh cli      # live static scans on two throwaway projects
 .agents/skills/verify-warden/scripts/verify.sh image    # flags plus strict self-scan
 .agents/skills/verify-warden/scripts/verify.sh all      # doctor, test, offline, cli, image, cleanup
@@ -34,7 +34,8 @@ config precedence, the default strict exit when no scanner runs, and aggregation
 of the saved reports and an empty directory.
 
 `flags` needs Docker and network for the build and locked test dependencies.
-It only checks executable help. Both `cli` and `image` run scanners that fetch
+It checks executable help and runs Gitleaks on a synthetic local fixture.
+Both `cli` and `image` run scanners that fetch
 rules or databases. Use `all` only when those scans are appropriate. Keep ZAP
 coverage to recorded commands and saved reports. Never supply a target URL.
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -74,3 +75,82 @@ def test_every_flag_warden_passes_a_scanner_is_one_the_installed_tool_documents(
     ]
 
     assert unknown == [], f"{' '.join(args[:2])} --help does not list {unknown}"
+
+
+def test_gitleaks_scans_working_files_and_redacts_matches_before_aggregation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SCAN-001. Help cannot confirm redaction, path handling or Warden's final decision."""
+    if shutil.which("gitleaks") is None:
+        pytest.skip("gitleaks is not on PATH")
+    for variable in ("GITLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML"):
+        monkeypatch.delenv(variable, raising=False)
+
+    project = tmp_path / "source tree"
+    project.mkdir()
+    vendor = project / "vendor"
+    vendor.mkdir()
+    policy = tmp_path / "policy.yaml"
+    policy.write_text(
+        "tools:\n  trivy: false\n  semgrep: false\n  zap: false\nexclude_dirs:\n  - vendor\n",
+        encoding="utf-8",
+    )
+    (project / ".gitleaks.toml").write_text(
+        '[[rules]]\nid="warden-example"\ndescription="synthetic"\nregex="WARDEN-EXAMPLE-[0-9]{6}"\n',
+        encoding="utf-8",
+    )
+    marker = "WARDEN-EXAMPLE-123456"
+
+    def scan(name: str, expected_exit: int) -> None:
+        destination = tmp_path / name
+        status = cli.main(
+            [
+                "--project-root",
+                str(project),
+                "--config",
+                str(policy),
+                "--strict-config",
+                "--output-dir",
+                str(destination),
+                "--report-version",
+                "2",
+                "--dast",
+                "disabled",
+                "--timeout",
+                "30",
+            ]
+        )
+        assert status == expected_exit
+        raw = (destination / ".security_reports/gitleaks.json").read_text(encoding="utf-8")
+        merged = (destination / "security_audit.json").read_text(encoding="utf-8")
+        assert marker not in raw and marker not in merged
+        report = json.loads(merged)
+        assert report["coverage"]["complete"] is True
+        assert report["coverage"]["outcomes"] == {
+            "Gitleaks": {"returncode": 0, "accepted": True, "valid_report": True}
+        }
+        leaks = json.loads(raw)
+        if expected_exit == 0:
+            assert leaks == [] and report["findings"] == []
+            return
+        assert len(leaks) == 1
+        assert leaks[0]["File"] == "local file.txt"
+        assert [leaks[0]["Secret"], leaks[0]["Match"]] == ["REDACTED", "REDACTED"]
+        assert report["findings"] == [
+            {
+                "tool": "Gitleaks",
+                "severity": "CRITICAL",
+                "file": "local file.txt",
+                "description": "Secret detected: warden-example",
+                "line": 1,
+                "snippet": "REDACTED",
+            }
+        ]
+
+    scan("clean", 0)
+    (vendor / "excluded.txt").write_text(marker, encoding="utf-8")
+    local = project / "local file.txt"
+    local.write_text(marker, encoding="utf-8")
+    scan("blocking", 1)
+    local.unlink()
+    scan("excluded", 0)

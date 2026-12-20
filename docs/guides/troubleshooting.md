@@ -84,6 +84,8 @@ Common causes:
   suppressed for Semgrep and Gitleaks, so run the tool directly to see why. A Trivy
   older than 0.37 fails this way with `unknown flag: --scanners`, which Warden
   passes: use 0.37 or newer (the installer and the image bring one).
+  For Gitleaks, check `gitleaks dir --help`. If the command is missing,
+  upgrade Gitleaks to 8.19.0 or newer or use the bundled image.
 
 Fix the cause, or pass `--no-strict` to let the scan pass with only the warning,
 for example on a laptop without Trivy or Gitleaks (see the
@@ -221,7 +223,6 @@ runs are faster. In CI, a fresh container downloads rules every time.
 
 ## Gitleaks misses a secret that was committed and removed
 
-Gitleaks runs with `--no-git`, so it scans files as they exist on disk rather
-than walking history. A secret removed in a later commit is still in your git
-history but will not be reported. Scan history separately with Gitleaks
+Warden uses `gitleaks dir` to scan working files. A secret removed in a
+later commit is still in Git history but will not be reported. Scan history separately with Gitleaks
 directly if that matters to you.

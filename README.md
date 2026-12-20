@@ -17,7 +17,9 @@ Windows, locally or in CI. Intel Macs are not supported.
 ## Quick start
 
 Requires **Python 3.11+**, **Docker**, and **Git**. The installer fetches uv,
-Trivy, and Gitleaks if you don't already have them.
+Trivy, and Gitleaks if you don't already have them. If Gitleaks is already
+installed, use a version with the [directory command](https://github.com/gitleaks/gitleaks#dir)
+(8.19.0 or newer).
 
 ```bash
 git clone https://github.com/maltemindedal/warden.git

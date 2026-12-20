@@ -13,6 +13,9 @@ the host can run macOS. Any failed or skipped flag check fails this step.
 
 The tests compare recorded arguments with real subcommand help. They
 check Docker's flags for ZAP without launching ZAP or mounting a socket.
+A temporary project with a synthetic rule exercises Gitleaks through the
+Warden CLI. A clean file set and an excluded match pass. A working file
+with a visible match fails the gate with redacted evidence.
 
 ## Self-scan
 

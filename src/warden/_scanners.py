@@ -167,14 +167,12 @@ def _build_semgrep_command(request: ScanRequest) -> Command:
 
 
 def _build_gitleaks_command(request: ScanRequest) -> Command:
-    # `gitleaks detect` has no flag for skipping paths (it rejects `--exclude-path` as an unknown
-    # flag), so `exclude_dirs` is applied to its report afterwards. See `Scanner.path_key`.
+    # Scan the working tree, including untracked files. Apply exclusions to the relative
+    # paths in the report because `gitleaks dir` has no path exclusion flag.
     args = [
         "gitleaks",
-        "detect",
-        "--source",
+        "dir",
         ".",
-        "--no-git",
         "--report-path",
         str(request.report_path),
         "--exit-code",

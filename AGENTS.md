@@ -14,7 +14,7 @@ Warden runs Trivy, Semgrep, Gitleaks and optional OWASP ZAP over a project, merg
   ```
 
 - One test: `uv run pytest tests/test_scanners.py::test_registry_holds_the_documented_scanners_in_report_order`, or by keyword: `uv run pytest -k gitleaks`
-- Linux replay of the gate (Docker, about 25 s, expect exactly 4 skips: the Windows backslash test and the flag checks for Trivy, Gitleaks and Docker, which the image lacks). Off Linux, `tests/test_action.py` and the `sha256sum` tests in `tests/test_install.py` skip while CI runs them, so run this after touching `action.yml` or `install.sh`:
+- Linux replay of the gate (Docker, about 25 s, expect exactly 5 skips: the Windows backslash test, the Gitleaks integration test and the flag checks for Trivy, Gitleaks and Docker, which the image lacks). Off Linux, `tests/test_action.py` and the `sha256sum` tests in `tests/test_install.py` skip while CI runs them, so run this after touching `action.yml` or `install.sh`:
 
   ```bash
   docker run --rm -v "$PWD:/src:ro" -e UV_LOCKED=1 ghcr.io/astral-sh/uv:python3.11-trixie-slim bash -c 'mkdir /w && tar -C /src --exclude=./.venv -cf - . | tar -C /w -xf - && cd /w && uv sync --locked -q && uv run ruff format --check . && uv run ruff check . && uv run ty check && uv run pytest -q'
@@ -79,6 +79,7 @@ When a reviewer corrects an agent, fix the mistake and add its rule here. A rule
 | GATE-001. Keep blocking findings from failed scans. Exit 1 takes precedence over incomplete coverage | `tests/test_cli.py` |
 | IO-001. The Action reads a read-only checkout and publishes only a fresh aggregate from private output | `tests/test_action.py`, `tests/test_cli.py` |
 | IO-002. Limit raw scanner JSON reads and rewrites. Refuse special files and links | `tests/test_cli.py`, `tests/test_aggregate.py`, `tests/test_fs.py` |
+| SCAN-001. Gitleaks scans working files and redacts matches before aggregation | `tests/test_scanner_flags.py` with the pinned binary |
 | LIVE-001. Bound Action scanner runs. A timed-out scanner never contributes a report, even if a worker writes it late | `tests/test_action.py`, `tests/test_cli.py`, `tests/test_tooling.py` |
 | POLICY-001. Validate an explicit Action policy before launching scanners or writing output, even in advisory mode | `tests/test_action.py`, `tests/test_cli.py` |
 | AUTH-001. Static Action runs have no daemon socket. A policy conflict makes coverage incomplete | `tests/test_action.py`, `tests/test_cli.py` |
@@ -94,7 +95,7 @@ When a reviewer corrects an agent, fix the mistake and add its rule here. A rule
 ## Gotchas
 
 - Never pass `--url` to `warden`, or the workflow's `url` input: ZAP runs an active attack scan against that host. Exercise DAST code through `RecordingRunner` tests instead.
-- Green unit tests do not prove a scanner flag exists, because `RecordingRunner` only records the argv Warden built. A nonexistent Gitleaks `--exclude-path` passed the tests while silently disabling secret scanning (`f5388bc`). `tests/test_scanner_flags.py` checks every flag against the installed tool's `<subcommand> --help` and skips a tool that is not on PATH, so it only covers Semgrep and Docker on a plain host. CI's `scan` job runs it against the Trivy and Gitleaks binaries in the image and fails on a skip. After changing a command builder, run it with the pinned tools on PATH.
+- Green unit tests do not prove a scanner flag exists, because `RecordingRunner` only records the argv Warden built. A nonexistent Gitleaks `--exclude-path` passed the tests while silently disabling secret scanning (`f5388bc`). `tests/test_scanner_flags.py` checks every flag against the installed tool's `<subcommand> --help` and skips a tool that is not on PATH, so it only covers Semgrep and Docker on a plain host. CI's `scan` job runs it against the Trivy and Gitleaks binaries in the image and fails on a skip. The same file runs the real Gitleaks CLI against a synthetic rule and working files. After changing a command builder, run it with the pinned tools on PATH.
 - `uv sync` installs the real Semgrep, but Trivy and Gitleaks are usually absent on the host, so `uv run warden <dir>` exits 3 with `STRICT: Trivy, Gitleaks did not produce a usable report`. Put the pinned tools on PATH or run the image to see a real result; `--no-strict` only hides the gap, so never add it to make a gate pass.
 - Some tests read files as text, so their shape is load-bearing: `test_action.py` slices the `Run Warden` step of `action.yml` from `run: |` to the next `    - name:`, and `test_install.py` extracts `install.sh` functions up to a closing `}` line and regex-matches the version and SHA-256 lines.
 - Pins move together, and tests enforce it. uv: the `Dockerfile` `FROM` line, `UV_VERSION` in `install.sh`, `$UvVersion` in `install.ps1`. Trivy and Gitleaks: version plus amd64 and arm64 SHA-256 in the `Dockerfile` and `install.sh`, with digests from each release's checksums file. Dependabot's uv PR changes only the `Dockerfile`, so run `python3 tools/sync_pins.py` in that same PR (it rewrites both installers from the `Dockerfile`; `--check` only reports).

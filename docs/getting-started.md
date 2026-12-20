@@ -65,6 +65,11 @@ matches a SHA-256 recorded in `install.sh` (on Apple Silicon Macs they come from
 Homebrew, on Windows from Scoop or Chocolatey, at whatever version those carry).
 Warden's own dependencies are resolved when you install, not taken from `uv.lock`.
 
+If you already have Gitleaks, check that `gitleaks dir --help` works.
+The installer keeps an existing executable. Upgrade older installations
+to a release with the directory command (8.19.0 or newer), or use the
+[Docker image](guides/running-with-docker.md).
+
 If the installer says it added a directory to your `PATH`, or that your shell
 profile already does, restart your terminal before continuing.
 
