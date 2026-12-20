@@ -19,7 +19,8 @@ def _local_rules(tmp_path: Path) -> Path:
     rules = tmp_path / "reviewed rules.json"
     rules.write_text(
         '{"rules":[{"id":"local-print","languages":["python"],"message":"local check",'
-        '"severity":"ERROR","pattern":"print(...)"}]}',
+        '"severity":"ERROR","pattern":"print(...)",'
+        '"paths":{"include":["**/*.py"],"exclude":["**/generated/**"]}}]}',
         encoding="utf-8",
     )
     return rules
@@ -190,9 +191,15 @@ def test_semgrep_checks_local_rules_with_metrics_disabled(
     project.mkdir()
     policy = tmp_path / "policy.yaml"
     policy.write_text("tools:\n  trivy: false\n  gitleaks: false\n  zap: false\n", encoding="utf-8")
+    # Exercise Semgrep's path filtering across wcmatch upgrades.
+    generated = project / "generated"
+    generated.mkdir()
+    (generated / "skip.py").write_text("print(1)\n", encoding="utf-8")
+    nested = project / "nested"
+    nested.mkdir()
     rules = _local_rules(tmp_path)
     for code, expected in (("x = 42", 0), ("print(42)", 1)):
-        (project / "example.py").write_text(code + "\n", encoding="utf-8")
+        (nested / "example.py").write_text(code + "\n", encoding="utf-8")
         destination = tmp_path / f"result-{expected}"
         status = cli.main(
             [
