@@ -18,6 +18,14 @@ class RecordedCommand:
     env_overrides: dict[str, str] | None
     timeout: float | None = None
 
+    @property
+    def report_path(self) -> Path | None:
+        """A rules input can also end in .json. Only output flags name reports."""
+        for flag, value in zip(self.args, self.args[1:], strict=False):
+            if flag in {"--output", "--report-path", "-J"}:
+                return self.cwd / value
+        return None
+
 
 @dataclass(slots=True)
 class RecordingRunner:
@@ -59,15 +67,13 @@ class RecordingRunner:
 
     @staticmethod
     def _report_name(command: RecordedCommand) -> str:
-        return next((Path(arg).name for arg in command.args if arg.endswith(".json")), "")
+        path = command.report_path
+        return path.name if path is not None else ""
 
     @staticmethod
     def _write_report(command: RecordedCommand, text: str) -> None:
-        """Write where the real scanner would: its first `.json` argument, resolved against cwd."""
-        for arg in command.args:
-            if arg.endswith(".json"):
-                (command.cwd / arg).write_text(text, encoding="utf-8")
-                return
+        if (path := command.report_path) is not None:
+            path.write_text(text, encoding="utf-8")
 
 
 def symlink_or_skip(link: Path, target: Path) -> None:

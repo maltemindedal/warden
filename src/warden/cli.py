@@ -9,7 +9,14 @@ from . import _out as out
 from . import aggregate, config, tooling
 from ._json import ReportInputError
 from ._models import DEFAULT_REPORT_BYTES, CliOptions, ResolvedConfig, ScannerOutcome
-from ._scanners import SCANNERS, Scanner, rewrite_zap_target, url_problem
+from ._scanners import (
+    SCANNERS,
+    SEMGREP,
+    Scanner,
+    rewrite_zap_target,
+    semgrep_rules_problem,
+    url_problem,
+)
 from ._summary import judge, print_summary
 
 _MAX_TIMEOUT_SECONDS = 4_294_967
@@ -90,6 +97,12 @@ def _parse_args(argv: list[str] | None = None) -> CliOptions:
         default="auto",
         help="Allow a configured target, forbid active scans, or require one",
     )
+    parser.add_argument(
+        "--semgrep-rules",
+        type=out.path_argument,
+        metavar="PATH",
+        help="Use a trusted local JSON rule bundle outside the project with Semgrep metrics off",
+    )
     parser.add_report_limit(DEFAULT_REPORT_BYTES)
     namespace = parser.parse_args(argv)
     if namespace.strict_config and namespace.config is None:
@@ -116,6 +129,7 @@ def _parse_args(argv: list[str] | None = None) -> CliOptions:
         max_report_bytes=cast(int, namespace.max_report_bytes),
         report_version=cast(int, namespace.report_version),
         output_dir=output_dir,
+        semgrep_rules=cast(Path | None, namespace.semgrep_rules),
         dast=cast(Literal["auto", "disabled", "required"], namespace.dast),
     )
 
@@ -192,12 +206,10 @@ def _skip_reason(scanner: Scanner, *, enabled: bool, url: str) -> str | None:
 
 
 def _run_enabled_tools(
-    project_root: Path,
+    options: CliOptions,
     report_dir: Path,
     resolved: ResolvedConfig,
     runner: tooling.CommandRunner,
-    timeout: float | None,
-    max_report_bytes: int,
 ) -> list[tooling.ToolRunResult]:
     """Keep process outcomes until the corresponding reports have been parsed."""
     total = len(SCANNERS)
@@ -217,13 +229,18 @@ def _run_enabled_tools(
             _announce_loopback_rewrite(resolved.url)
         request = tooling.scan_request(
             scanner,
-            project_root=project_root,
+            project_root=options.project_root,
             report_dir=report_dir,
             exclude_dirs=resolved.exclude_dirs,
             url=resolved.url,
+            semgrep_rules=options.semgrep_rules,
         )
         result = tooling.run_scanner(
-            scanner, request, runner, timeout=timeout, max_report_bytes=max_report_bytes
+            scanner,
+            request,
+            runner,
+            timeout=options.timeout,
+            max_report_bytes=options.max_report_bytes,
         )
         _print_result(result)
         attempted.append(result)
@@ -241,6 +258,12 @@ def run_audit(options: CliOptions, *, runner: tooling.CommandRunner) -> int:
         for warning in resolved.warnings:
             out.say_err(f"Warning: {warning}")
         return out.error("warden", "--strict-config rejected the policy before scanning")
+    if options.semgrep_rules is not None:
+        if SEMGREP.key not in resolved.enabled_tools:
+            return out.error("warden", "--semgrep-rules requires Semgrep to be enabled")
+        problem = semgrep_rules_problem(options.semgrep_rules, options.project_root)
+        if problem is not None:
+            return out.error("warden", f"--semgrep-rules: {problem}")
     destination = options.output_dir if options.output_dir is not None else options.project_root
     output = fs.owned_file(destination / "security_audit.json")
     output_file = output.path
@@ -275,14 +298,7 @@ def run_audit(options: CliOptions, *, runner: tooling.CommandRunner) -> int:
         )
         resolved = replace(resolved, url="")
 
-    attempted = _run_enabled_tools(
-        options.project_root,
-        report_dir,
-        resolved,
-        runner,
-        options.timeout,
-        options.max_report_bytes,
-    )
+    attempted = _run_enabled_tools(options, report_dir, resolved, runner)
 
     out.say()
     out.say("[*] Generating Final Report...")

@@ -219,8 +219,12 @@ directories are the usual causes.
 
 ## The first Semgrep run is slow
 
-Semgrep uses `--config=auto`, which downloads a rule set on first use. Later
-runs are faster. In CI, a fresh container downloads rules every time.
+By default Semgrep uses `--config=auto`, which retrieves rules from its
+registry. This requires network access. Semgrep rejects auto selection
+when metrics are disabled. If you need metrics off, supply a
+[reviewed local bundle](../reference/cli.md#local-semgrep-rules) to the CLI.
+If Semgrep rejects a rule, check its syntax and version requirements.
+Warden does not retry local rule failures with registry rules.
 
 ## Gitleaks misses a secret that was committed and removed
 

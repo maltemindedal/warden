@@ -14,6 +14,16 @@ from warden import cli
 from warden._scanners import SCANNERS, ZAP_IMAGE, Scanner
 
 
+def _local_rules(tmp_path: Path) -> Path:
+    rules = tmp_path / "reviewed rules.json"
+    rules.write_text(
+        '{"rules":[{"id":"local-print","languages":["python"],"message":"local check",'
+        '"severity":"ERROR","pattern":"print(...)"}]}',
+        encoding="utf-8",
+    )
+    return rules
+
+
 def _every_command(tmp_path: Path) -> list[RecordedCommand]:
     """The command lines of one run with every option that adds arguments turned on.
 
@@ -23,7 +33,17 @@ def _every_command(tmp_path: Path) -> list[RecordedCommand]:
     project.mkdir()
     (project / ".warden.yaml").write_text('exclude_dirs:\n  - "vendor"\n', encoding="utf-8")
     runner = RecordingRunner()
-    cli.main(["--project-root", str(project), "--url", "https://example.com"], runner=runner)
+    cli.main(
+        [
+            "--project-root",
+            str(project),
+            "--url",
+            "https://example.com",
+            "--semgrep-rules",
+            str(_local_rules(tmp_path)),
+        ],
+        runner=runner,
+    )
     return runner.commands
 
 
@@ -154,3 +174,45 @@ def test_gitleaks_scans_working_files_and_redacts_matches_before_aggregation(
     scan("blocking", 1)
     local.unlink()
     scan("excluded", 0)
+
+
+def test_semgrep_checks_local_rules_with_metrics_disabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real CLI rejects auto rules with metrics off. Check both outcomes with a local rule."""
+    if shutil.which("semgrep") is None:
+        pytest.skip("semgrep is not on PATH")
+    monkeypatch.setenv("SEMGREP_SETTINGS_FILE", str(tmp_path / "settings.yml"))
+    monkeypatch.setenv("SEMGREP_SEND_METRICS", "off")
+    monkeypatch.delenv("SEMGREP_APP_TOKEN", raising=False)
+    project = tmp_path / "source tree"
+    project.mkdir()
+    policy = tmp_path / "policy.yaml"
+    policy.write_text("tools:\n  trivy: false\n  gitleaks: false\n  zap: false\n", encoding="utf-8")
+    rules = _local_rules(tmp_path)
+    for code, expected in (("x = 42", 0), ("print(42)", 1)):
+        (project / "example.py").write_text(code + "\n", encoding="utf-8")
+        destination = tmp_path / f"result-{expected}"
+        status = cli.main(
+            [
+                "--project-root",
+                str(project),
+                "--config",
+                str(policy),
+                "--semgrep-rules",
+                str(rules),
+                "--output-dir",
+                str(destination),
+                "--report-version",
+                "2",
+                "--dast",
+                "disabled",
+                "--timeout",
+                "60",
+            ]
+        )
+        assert status == expected
+        report = json.loads((destination / "security_audit.json").read_text(encoding="utf-8"))
+        assert report["coverage"]["complete"] is True
+        assert report["summary"]["tools_run"] == ["Semgrep"]
+        assert [f["rule_id"] for f in report["findings"]] == ["local-print"] * expected

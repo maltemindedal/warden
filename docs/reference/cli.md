@@ -20,7 +20,8 @@ exits non-zero if any Critical or High finding is present.
 usage: warden [-h] [-u URL] [--project-root PROJECT_ROOT] [--config CONFIG]
               [--strict-config] [--strict] [--no-strict] [--timeout SECONDS]
               [--report-version {1,2}] [--output-dir OUTPUT_DIR]
-              [--dast {auto,disabled,required}] [--max-report-bytes BYTES]
+              [--dast {auto,disabled,required}] [--semgrep-rules PATH]
+              [--max-report-bytes BYTES]
 ```
 
 ### Options
@@ -30,6 +31,7 @@ usage: warden [-h] [-u URL] [--project-root PROJECT_ROOT] [--config CONFIG]
 | `-u`, `--url`, `-Url`, `--Url` | `""` | DAST target URL. Enables the ZAP stage. Overrides `target_url` from the config file. A `target_url` in the project's own `.warden.yaml` is not used at all when `GITHUB_WORKSPACE` is set; one in a file given with `--config` still is. |
 | `--project-root` | `.` | Directory to scan. Must be an existing directory. Reports are written here by default. |
 | `--config` | `<project-root>/.warden.yaml` | Path to an alternate config file. Read through a symbolic link, which the default path is not, and like it at most 64 KiB: see [Configuration](configuration.md#the-config-file-format-is-a-yaml-subset). |
+| `--semgrep-rules` | unset | Replace Semgrep auto rules with a [reviewed local JSON bundle](#local-semgrep-rules) and turn off Semgrep metrics and version checks. |
 | `--strict-config` | off | Require an explicit `--config` and reject [policy errors](configuration.md#validating-an-explicit-policy) before scanning. Independent of `--no-strict`. |
 | `--strict` | on | Accepted so that older invocations keep working. Strict is the default: the run fails (exit `3`) when a scanner that ran left no usable report, when no scanner ran, or when a config file was there and was not read. See [Behaviour](#behaviour). |
 | `--no-strict` | off | Turn strict off: a scanner that left no usable report is only a warning, and the run can print `PASS`. When both flags are given, the last one wins. |
@@ -42,6 +44,33 @@ usage: warden [-h] [-u URL] [--project-root PROJECT_ROOT] [--config CONFIG]
 
 The `-Url` and `--Url` spellings exist so the same invocation works in
 PowerShell habits and POSIX shells. All four spellings set the same value.
+
+### Local Semgrep rules
+
+By default, Warden uses [Semgrep auto](https://docs.semgrep.dev/cli-reference).
+This contacts the registry with the project URL and can send
+[usage metrics](https://docs.semgrep.dev/metrics). The composite Action
+still uses this default.
+
+Use `--semgrep-rules PATH` on the CLI to select one trusted UTF-8 `.json`
+file outside the project. Warden resolves the path from the invoking
+directory, follows links before checking its location and requires a
+regular file of at most 4 MiB. Keep the file and its parent under your
+control for the whole run. Semgrep opens the file again after validation.
+
+Provide an object with a nonempty `rules` array of Semgrep rule objects.
+Keys must be unique within each object, and each rule needs a distinct,
+nonempty string `id`. Warden rejects an invalid bundle structure or disabled
+Semgrep before launching scanners or writing reports, even with `--no-strict`.
+Semgrep checks rule syntax during the scan. Use a reviewed bundle suited
+to the project's languages and record its revision alongside the report.
+
+Warden passes the absolute path instead of `auto`, with `--metrics=off`,
+`--disable-version-check`, `--no-rewrite-rule-ids` and Semgrep's `--strict`.
+This keeps local rule IDs stable across directories and makes Semgrep
+warnings affect its exit status. Warden's own [gate](#exit-codes) still
+applies. This option provides no network sandbox. Other scanners can
+still download data, and exclusions and inline suppressions still apply.
 
 ### Behaviour
 
@@ -139,7 +168,7 @@ PowerShell habits and POSIX shells. All four spellings set the same value.
 | Code | Meaning |
 | --- | --- |
 | `0` | No Critical or High findings. Printed as `PASS`. |
-| `1` | Oversized reports, links and nonregular reports fail aggregation even with `--no-strict`. A policy rejected by `--strict-config` stops the run before any scan or write. A Critical or High finding prints `FAIL` and also exits `1`. Other failures occur when a path Warden owns cannot be used (`.security_reports` is a regular file, a report in it is a directory, `security_audit.json` is a directory) or a report is more JSON than Python can parse (nested past about 1,000 levels on Python 3.11 or 10,000 from 3.12, or holding an integer of more than 4,300 digits), which may hold findings, reported once every scanner has run. Both of the last two are printed as `warden: error: ...` on stderr, and neither writes `security_audit.json`. Any other path Warden cannot look up, write or delete ends the run the same way, as `warden: error: <path>: <reason>`. |
+| `1` | A rejected `--semgrep-rules` bundle or disabled Semgrep with this flag stops the audit before scanning. Oversized reports, links and nonregular reports fail aggregation even with `--no-strict`. A policy rejected by `--strict-config` stops the run before any scan or write. A Critical or High finding prints `FAIL` and also exits `1`. Other failures occur when a path Warden owns cannot be used (`.security_reports` is a regular file, a report in it is a directory, `security_audit.json` is a directory) or a report is more JSON than Python can parse (nested past about 1,000 levels on Python 3.11 or 10,000 from 3.12, or holding an integer of more than 4,300 digits), which may hold findings, reported once every scanner has run. Both of the last two are printed as `warden: error: ...` on stderr, and neither writes `security_audit.json`. Any other path Warden cannot look up, write or delete ends the run the same way, as `warden: error: <path>: <reason>`. |
 | `2` | Invalid arguments, including `--strict-config` without `--config`, a `--project-root` that is not an existing directory or that cannot be looked up (`warden: error: --project-root <path> cannot be looked up: <reason>`), and a `--project-root` or `--config` that cannot be resolved because it is a symbolic link loop (`warden: error: argument --config: cannot resolve <path>: symbolic link loop`). Nothing is scanned or written. |
 | `3` | No finding failed the build, but execution or report validation failed, a target was refused or required and absent, no scanner ran, or a config file could not be read. Printed as `INCOMPLETE` in the summary, then a `STRICT:` line and `AUDIT INCOMPLETE!`. Never with `--no-strict`. The report is still written. |
 

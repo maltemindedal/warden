@@ -246,6 +246,13 @@ and `SEMGREP_SETTINGS_FILE` to writable paths so the scanners work under an
 arbitrary user ID. Those are internal to the image; see
 [Running with Docker](../guides/running-with-docker.md#why-the---user-flag-is-required).
 
+## Semgrep rule selection
+
+The default is Semgrep's registry-selected `--config=auto`. The CLI
+accepts a [local JSON bundle](cli.md#local-semgrep-rules) through
+`--semgrep-rules`. The project configuration cannot select a bundle.
+Disabling Semgrep while requesting one stops the audit.
+
 ## Fixed values
 
 Not configurable, but useful to know:
@@ -256,7 +263,6 @@ Not configurable, but useful to know:
 | Report directory | `.security_reports/` in the project root |
 | Aggregated report | `security_audit.json` in the project root |
 | ZAP image | `ghcr.io/zaproxy/zaproxy:stable` |
-| Semgrep rules | `--config=auto` (Semgrep's registry-selected rule set) |
 | Gitleaks mode | `dir` (working tree only) |
 
 Warden runs `gitleaks dir` from the project root. This includes untracked

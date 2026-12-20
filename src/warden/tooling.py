@@ -275,6 +275,7 @@ def scan_request(
     report_dir: str | Path,
     exclude_dirs: Sequence[str] = (),
     url: str = "",
+    semgrep_rules: Path | None = None,
 ) -> ScanRequest:
     """Everything `scanner.build_command` needs, with the paths already resolved."""
     resolved_report_dir = fs.resolved(report_dir)
@@ -284,6 +285,7 @@ def scan_request(
         report_path=resolved_report_dir / scanner.report_file,
         exclude_dirs=tuple(exclude_dirs),
         url=url,
+        semgrep_rules=semgrep_rules,
     )
 
 

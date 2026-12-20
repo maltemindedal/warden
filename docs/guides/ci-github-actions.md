@@ -33,7 +33,9 @@ manual dispatch. It has two jobs:
   passes. It uses an empty external config so the checkout cannot change
   Warden's tool selection, sets a 45-minute job timeout and checks the
   scanner flags against binaries copied from the exact image ID it ran.
-  A synthetic Gitleaks scan also checks redaction, exclusions and the gate.
+  Synthetic scans check Gitleaks redaction and exclusions, and verify
+  that Semgrep applies a local rule with metrics off. The Action's
+  self-scan still uses registry-selected Semgrep rules.
   The candidate workflow and scanner-native settings are still under review.
   This self-test alone cannot enforce an independently trusted policy.
 
