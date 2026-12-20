@@ -157,6 +157,10 @@ manual dispatch:
 
 - `quality` runs the five checks above on Ubuntu with Python 3.11, installing
   with `uv sync --locked` and `UV_LOCKED=1`, so it fails on a stale `uv.lock`.
+- `native` checks the locked Python 3.11 environment on Apple Silicon and
+  Windows x64, including a clean and a blocking scan with a local Semgrep
+  rule. A skipped scan fails the job. See the [CI guide](docs/guides/ci-github-actions.md#the-workflow-in-this-repository)
+  for the platform-specific checks and limits.
 - `scan` runs Warden against this repository through the action after
   `quality` passes. The action's `strict` input defaults to `true`, so a scanner
   that leaves no usable report fails it (exit 3).
