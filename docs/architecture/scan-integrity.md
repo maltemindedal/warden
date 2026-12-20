@@ -43,6 +43,7 @@ output directory per attempt and a trusted parent controlled by the caller.
 | COV-001 | An unexpected status with readable JSON cannot pass strict mode | `tests/test_verify.py::test_installed_warden_rejects_an_error_report_from_a_failed_process` |
 | GATE-001 | Findings win while missing coverage remains visible | `tests/test_cli.py::test_a_failed_scanner_keeps_blocking_findings_and_incomplete_coverage` |
 | IO-001 | Concurrent callers cannot reserve the same isolated destination | `tests/test_cli.py::test_private_output_is_exclusive_and_never_touches_the_source` |
+| POLICY-001 | Invalid explicit policy under `--strict-config` blocks scanning and publication | `tests/test_cli.py::test_strict_config_stops_before_writing_or_launching_scanners` |
 | AUTH-001 | The caller controls whether DAST can run | `tests/test_cli.py::test_a_dast_policy_conflict_is_incomplete_without_starting_zap` |
 
 ## Deployment boundary

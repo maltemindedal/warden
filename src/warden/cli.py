@@ -46,6 +46,11 @@ def _parse_args(argv: list[str] | None = None) -> CliOptions:
         help=f"Optional path to {config.CONFIG_FILENAME}",
     )
     parser.add_argument(
+        "--strict-config",
+        action="store_true",
+        help="Reject errors and ambiguity in an explicit --config before scanning",
+    )
+    parser.add_argument(
         "--strict",
         action="store_true",
         default=True,
@@ -86,6 +91,8 @@ def _parse_args(argv: list[str] | None = None) -> CliOptions:
         help="Allow a configured target, forbid active scans, or require one",
     )
     namespace = parser.parse_args(argv)
+    if namespace.strict_config and namespace.config is None:
+        parser.error("--strict-config requires --config")
     timeout = cast(float | None, namespace.timeout)
     if timeout is not None and not 0 < timeout <= _MAX_TIMEOUT_SECONDS:  # also rejects nan, inf
         parser.error(f"--timeout must be a number of seconds from 0 up to {_MAX_TIMEOUT_SECONDS}")
@@ -104,6 +111,7 @@ def _parse_args(argv: list[str] | None = None) -> CliOptions:
         config_path=cast(Path | None, namespace.config),
         timeout=timeout,
         strict=cast(bool, namespace.strict),
+        strict_config=cast(bool, namespace.strict_config),
         report_version=cast(int, namespace.report_version),
         output_dir=output_dir,
         dast=cast(Literal["auto", "disabled", "required"], namespace.dast),
@@ -224,7 +232,12 @@ def run_audit(options: CliOptions, *, runner: tooling.CommandRunner) -> int:
         project_root=options.project_root,
         cli_url=options.cli_url,
         config_path=options.config_path,
+        strict_config=options.strict_config,
     )
+    if options.strict_config and resolved.warnings:
+        for warning in resolved.warnings:
+            out.say_err(f"Warning: {warning}")
+        return out.error("warden", "--strict-config rejected the policy before scanning")
     destination = options.output_dir if options.output_dir is not None else options.project_root
     output = fs.owned_file(destination / "security_audit.json")
     output_file = output.path

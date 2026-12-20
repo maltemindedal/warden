@@ -78,6 +78,7 @@ When a reviewer corrects an agent, fix the mistake and add its rule here. A rule
 | COV-001. A required scanner needs an accepted status and a valid report. `tools_run` alone cannot prove coverage | `tests/test_cli.py`, `tests/test_verify.py` |
 | GATE-001. Keep blocking findings from failed scans. Exit 1 takes precedence over incomplete coverage | `tests/test_cli.py` |
 | IO-001. The Action reads a read-only checkout and publishes only a fresh aggregate from private output | `tests/test_action.py`, `tests/test_cli.py` |
+| POLICY-001. Validate an explicit Action policy before launching scanners or writing output, even in advisory mode | `tests/test_action.py`, `tests/test_cli.py` |
 | AUTH-001. Static Action runs have no daemon socket. A policy conflict makes coverage incomplete | `tests/test_action.py`, `tests/test_cli.py` |
 | Reference docs match the code | `tests/test_docs.py` |
 | The uv pin matches in the `Dockerfile` and both installers | `tests/test_install.py`; `python3 tools/sync_pins.py` fixes it |

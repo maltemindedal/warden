@@ -49,7 +49,7 @@ was found: Warden prints
 and reads no further than the limit. A config of a few keys is under a kilobyte,
 and every `exclude_dirs` entry becomes an argument on a scanner's command line.
 
-A config file that is there and is not read fails `warden` with exit `3` in strict
+Without `--strict-config`, a config file that is there and is not read fails `warden` with exit `3` in strict
 mode, the default: its `target_url` would have started a ZAP scan, and with the
 defaults the run would pass without it. That covers a symbolic link or a file
 that is not regular at the project's `.warden.yaml`, a file over the size limit
@@ -58,9 +58,7 @@ or that cannot be read, and a `--config` path that does not exist. With
 prints the warning and the defaults and exits `0`. See
 [CLI reference](cli.md#behaviour).
 
-Warden falls back to defaults rather
-than stopping, so a mistake never turns into an error, but it does turn into a
-**warning** for what it can see: a file that cannot be read or does not exist
+By default, Warden prints a **warning** for problems it detects, including a file that cannot be read or does not exist
 (`--config`), a project `.warden.yaml` that is a symbolic link or not a regular file, a line it does not understand (a list at the same indent as its key,
 `---`, an indented line under nothing), an unknown top-level key or tool name, a
 `tools:` value that is not true or false (`ture` counts as false, so the scanner is
@@ -73,6 +71,26 @@ the rest. The one notice that is never cut is the one about an ignored `target_u
 An `exclude_dirs` entry that holds a NUL byte, which no command line can carry, is
 dropped with a warning; the other entries and every scanner are unaffected. Verify with
 `warden-config .` when in doubt.
+
+## Validating an explicit policy
+
+Use `--strict-config` with `--config` to validate a policy before scanning.
+The Action does this automatically for its external `config` input.
+A missing or unreadable file or any configuration warning stops the audit
+with exit `1`, even with `--no-strict`. No scanner starts, no report is
+written and any previous local reports remain untouched. Treat those
+reports as stale. Omitting `--config` with this flag is a usage error (exit `2`).
+
+Use each key and each tool name once. Choose one URL spelling and use
+a string that is empty or passes the target checks below. Keep sibling
+indentation consistent using spaces. Close quoted values on the same line.
+Use the listed boolean spellings for tools and a dash followed by a space
+and a nonempty string for each exclusion. Quote paths that would otherwise
+parse as numbers or booleans. An empty file selects the defaults.
+
+These checks apply to Warden's subset. They cannot establish who controls
+the file, enforce scanner-native settings or authorize a target.
+`warden-config` still shows the permissive resolution.
 
 ## Keys
 

@@ -8,7 +8,7 @@ from typing import LiteralString, assert_never, cast
 from . import _fs as fs
 from . import _out as out
 from ._models import CliOptions, ResolvedConfig
-from ._scanners import SCANNERS
+from ._scanners import SCANNERS, url_problem
 
 ScalarValue = str | int | bool
 RawConfigValue = ScalarValue | list[str] | dict[str, ScalarValue]
@@ -123,46 +123,6 @@ def _start_context(config: RawConfig, key: str) -> str:
     return key
 
 
-def _parse_top_level_line(config: RawConfig, stripped: str) -> str | None:
-    parsed = _split_key_value(stripped)
-    if parsed is None:
-        return None
-
-    key, value = parsed
-    if value == "":
-        return _start_context(config, key)
-
-    config[key] = _parse_scalar(value)
-    return None
-
-
-def _append_exclude_dir(config: RawConfig, stripped: str) -> None:
-    if not stripped.startswith("-"):
-        return
-
-    item = _parse_scalar(stripped[1:].strip())
-    if isinstance(item, str) and item:
-        exclude_dirs = cast(list[str], config.setdefault("exclude_dirs", []))
-        exclude_dirs.append(item)
-
-
-def _assign_tool_override(config: RawConfig, stripped: str) -> None:
-    parsed = _split_key_value(stripped)
-    if parsed is None:
-        return
-
-    key, value = parsed
-    tools = cast(dict[str, ScalarValue], config.setdefault("tools", {}))
-    tools[key] = _parse_scalar(value)
-
-
-def _parse_nested_line(config: RawConfig, context: str | None, stripped: str) -> None:
-    if context == "exclude_dirs":
-        _append_exclude_dir(config, stripped)
-    elif context == "tools":
-        _assign_tool_override(config, stripped)
-
-
 class _Notes:
     """What Warden did not understand in a config file: the first notes, and a count of the rest.
 
@@ -189,10 +149,51 @@ class _Notes:
         return [*self._kept, f"... and {self._omitted} more."] if self._omitted else self._kept
 
 
-def _parse_with_notes(text: str, notes: _Notes) -> RawConfig:
-    """The parsed file; whatever in it Warden did not understand is ignored, and noted."""
+def _check_scalar(value: str, number: int, notes: _Notes) -> None:
+    if value.startswith(("'", '"')) and _closing_quote(value, 0) != len(value) - 1:
+        notes.add("line %d has an unmatched quote or trailing text", number)
+
+
+def _append_exclude_dir(
+    config: RawConfig, stripped: str, number: int, notes: _Notes, *, strict_config: bool
+) -> None:
+    if not stripped.startswith("-"):
+        notes.add("line %d (%s) is not a `- entry`: ignored", number, stripped)
+        return
+    entry = stripped[1:].strip()
+    if strict_config:
+        if not stripped.startswith("- "):
+            notes.add("line %d needs a space after the list entry marker", number)
+        _check_scalar(entry, number, notes)
+    item = _parse_scalar(entry)
+    if isinstance(item, str) and item:
+        cast(list[str], config["exclude_dirs"]).append(item)
+    if strict_config and (not isinstance(item, str) or not item.strip()):
+        notes.add("line %d expects a nonempty string", number)
+
+
+def _assign_tool_override(
+    config: RawConfig, stripped: str, number: int, notes: _Notes, *, strict_config: bool
+) -> None:
+    parsed = _split_key_value(stripped)
+    if parsed is None:
+        notes.add("line %d (%s) is not `tool: value`: ignored", number, stripped)
+        return
+    key, value = parsed
+    tools = cast(dict[str, ScalarValue], config["tools"])
+    if strict_config:
+        if key in tools:
+            notes.add("line %d has duplicate tool %s", number, key)
+        if value.lstrip("-").isdecimal() and value not in _TOOL_WORDS:
+            notes.add("line %d expects a boolean for tool %s", number, key)
+    tools[key] = _parse_scalar(value)
+
+
+def _parse_with_notes(text: str, notes: _Notes, *, strict_config: bool = False) -> RawConfig:
+    """Check policy entries before a duplicate can overwrite a previous value."""
     config: RawConfig = {}
     context: str | None = None
+    child_indent: int | None = None
 
     for number, raw_line in enumerate(textwrap.dedent(text).splitlines(), start=1):
         line = _strip_comment(raw_line)
@@ -201,25 +202,47 @@ def _parse_with_notes(text: str, notes: _Notes) -> RawConfig:
 
         indent = len(line) - len(line.lstrip(" "))
         stripped = line.strip()
+        if strict_config and line[indent].isspace():
+            notes.add("line %d uses non-space indentation", number)
 
         if indent == 0:
-            context = _parse_top_level_line(config, stripped)
-            if context is None and _split_key_value(stripped) is None:
+            context = None
+            child_indent = None
+            parsed = _split_key_value(stripped)
+            if parsed is None:
                 notes.add("line %d (%s) is not `key: value`: ignored", number, stripped)
+                continue
+            key, value = parsed
+            if strict_config:
+                if key in config:
+                    notes.add("line %d has duplicate key %s", number, key)
+                _check_scalar(value, number, notes)
+            if value:
+                config[key] = _parse_scalar(value)
+            else:
+                context = _start_context(config, key)
             continue
 
-        if context not in {"exclude_dirs", "tools"}:
+        if child_indent is None:
+            child_indent = indent
+        elif strict_config and indent != child_indent:
+            notes.add("line %d has inconsistent indentation", number)
+        if context == "exclude_dirs":
+            _append_exclude_dir(config, stripped, number, notes, strict_config=strict_config)
+        elif context == "tools":
+            _assign_tool_override(config, stripped, number, notes, strict_config=strict_config)
+        else:
             notes.add(
                 "line %d (%s) is indented but not under `exclude_dirs:` or `tools:`: ignored",
                 number,
                 stripped,
             )
-        elif context == "exclude_dirs" and not stripped.startswith("-"):
-            notes.add("line %d (%s) is not a `- entry`: ignored", number, stripped)
-        elif context == "tools" and _split_key_value(stripped) is None:
-            notes.add("line %d (%s) is not `tool: value`: ignored", number, stripped)
-        _parse_nested_line(config, context, stripped)
 
+    if strict_config and "url" in config:
+        if "target_url" in config:
+            notes.add("both url and target_url are present")
+        if not isinstance(config["url"], str):
+            notes.add("url is not a string: ignored")
     for key in config:
         if key not in KNOWN_KEYS:
             notes.add("unknown key %s is ignored", key)
@@ -300,6 +323,7 @@ def resolve_config(
     project_root: str | Path,
     cli_url: str,
     config_path: str | Path | None = None,
+    strict_config: bool = False,
 ) -> ResolvedConfig:
     root = fs.resolved(project_root)
     path = fs.resolved(config_path) if config_path is not None else root / CONFIG_FILENAME
@@ -317,8 +341,12 @@ def resolve_config(
     match fs.read_text(path, accept=accept, max_bytes=_MAX_CONFIG_BYTES, encoding="utf-8-sig"):
         case fs.Text(text):
             try:
-                raw = _parse_with_notes(text, notes)
+                raw = _parse_with_notes(text, notes, strict_config=strict_config)
                 _note_shapes(raw, notes)
+                if strict_config:
+                    target = _resolve_target_url(raw).strip()
+                    if target and (problem := url_problem(target)) is not None:
+                        notes.add("invalid target URL (%s)", problem)
             except ValueError as error:  # the parser is meant to be total: the net under it
                 raw = {}
                 not_read = f"{path.name} could not be read ({error}): using the defaults."
