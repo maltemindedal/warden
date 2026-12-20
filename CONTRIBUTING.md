@@ -124,6 +124,13 @@ Dockerfile's version into `UV_VERSION` in `install.sh` and `$UvVersion` in
 `install.ps1` (a test fails until all three agree, and its message names this
 command).
 
+For a Python base update, run `docker buildx imagetools inspect python:3.11-slim-trixie`.
+Check that the index lists both `linux/amd64` and `linux/arm64` and that the
+proposed digest matches the top-level `Digest` for the reviewed release.
+A digest from an individual platform entry would pin only that architecture.
+Review base updates promptly because rebuilding alone won't pick up fixes
+to the base image.
+
 The Trivy and Gitleaks versions and digests are Dockerfile build args that
 Dependabot cannot read: change them by hand, in the `Dockerfile` and in `install.sh`
 together (a test fails if the two disagree).

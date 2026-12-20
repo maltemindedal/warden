@@ -13,13 +13,16 @@ From a clone of this repository:
 docker build -t warden:local .
 ```
 
-The image pins what it downloads. uv comes from a build stage pinned by version and
-digest (`ghcr.io/astral-sh/uv`), and Trivy and Gitleaks are fetched at a fixed
-version whose release archive must match a SHA-256 recorded in the `Dockerfile`, one
-per architecture (amd64 and arm64). A download that does not match fails the build.
-Nothing is piped into a shell, and updating means editing the `Dockerfile`. The `uv`
-stage is also tracked by Dependabot (see `.github/dependabot.yml`), and the same uv
-version is pinned in `install.sh` and `install.ps1`.
+The `Dockerfile` pins the Python 3.11 base and the uv build stage by tag
+and digest. The Python digest selects a multi-platform index covering
+amd64 and arm64. Both native installers pin the same uv version as the
+image. Dependabot tracks both stages. See the
+[update instructions](../../CONTRIBUTING.md#dependencies) when reviewing a new digest.
+
+The build checks the Trivy and Gitleaks release archives against the
+SHA-256 recorded for each architecture and fails on a mismatch. Python
+dependencies come from `uv.lock`. System packages installed with `apt-get`
+can still change between builds.
 
 To build with other scanner versions, pass the version **and** its digests. Both
 versions are given without a leading `v`, and the digests are the archive's line in
