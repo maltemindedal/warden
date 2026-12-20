@@ -39,11 +39,6 @@ case "$OS" in
 esac
 echo "   Detected: $OS_TYPE"
 
-if ! command -v docker >/dev/null 2>&1; then
-	echo -e "${RED}Missing requirement: Docker. Please install it first.${NC}"
-	exit 1
-fi
-
 if ! command -v uv >/dev/null 2>&1; then
 	echo -e "${YELLOW}   -> Installing uv...${NC}"
 	curl -LsSf "https://astral.sh/uv/${UV_VERSION}/install.sh" | sh

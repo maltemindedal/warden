@@ -235,13 +235,11 @@ Dispatch needs no per-tool branch or separate runner table.
 
 ### ZAP runs as a sibling container
 
-The other three tools are executables on `PATH`. ZAP is invoked as
-`docker run ... ghcr.io/zaproxy/zaproxy:stable`, which has two consequences.
+Native installs run Trivy, Semgrep and Gitleaks as local executables.
+Neither installer requires Docker. Only the optional ZAP stage invokes
+`docker run ... ghcr.io/zaproxy/zaproxy:stable`.
 
-First, Docker is a hard prerequisite of both installers even though only the
-DAST stage uses it.
-
-Second, when Warden is *itself* containerised, the report path it wants to
+When Warden is *itself* containerised, the report path it wants to
 mount is a path inside its own container, which the host's Docker daemon cannot
 resolve. The `WARDEN_HOST_REPORT_DIR`, `WARDEN_HOST_WORKSPACE`, and
 `GITHUB_WORKSPACE` environment variables exist to supply the host path instead.

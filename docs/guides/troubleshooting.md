@@ -4,8 +4,8 @@ Symptoms and their causes, in rough order of how often they come up.
 
 ## Intel Macs are not supported
 
-`install.sh` and `bin/warden.sh` exit 1 on Darwin x86_64 before they check for
-Docker, download tools, or install Warden. Intel Macs are not supported because
+`install.sh` and `bin/warden.sh` exit 1 on Darwin x86_64 before downloading
+tools or installing Warden. Intel Macs are not supported because
 Semgrep does not publish a build for them. Warden supports Linux (x86_64 and
 arm64), macOS on Apple Silicon, and Windows.
 
