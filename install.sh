@@ -203,7 +203,7 @@ fi
 
 echo -e "${CYAN}[*] Installing Warden with uv...${NC}"
 uv python install 3.11
-uv tool install --force --python 3.11 -e "$SCRIPT_DIR"
+uv tool install --force --python 3.11 --overrides "$SCRIPT_DIR/uv-tool-overrides.txt" -e "$SCRIPT_DIR"
 
 # These are unset in a non-interactive shell, so every read needs a default.
 # Without one, `set -u` would abort the script before it finishes.

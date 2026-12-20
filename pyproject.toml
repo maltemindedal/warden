@@ -31,7 +31,9 @@ default-groups = ["dev"]
 # resolves mcp to 1.30.0 because this override replaces that pin with
 # mcp>=1.28.1,<2. To put mcp back on semgrep's requirement, use
 # `uv lock --upgrade-package mcp==1.29.0`.
-override-dependencies = ["mcp>=1.28.1,<2"]
+# Semgrep constrains wcmatch to vulnerable 8.x releases. Keep its tested
+# glob API on the first patched minor for GHSA-53pm-wgxf-c6qf.
+override-dependencies = ["mcp>=1.28.1,<2", "wcmatch>=11.2,<12"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/warden"]
@@ -44,6 +46,7 @@ include = [
   "LICENSE",
   "Dockerfile",
   "install.ps1",
+  "uv-tool-overrides.txt",
   "install.sh",
   "action.yml",
   ".github/workflows/ci.yml",
