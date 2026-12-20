@@ -36,6 +36,9 @@ install yourself must be 0.37 or newer.
 ## Step 1: Install
 
 Clone the repository and run the installer for your platform.
+For an existing native install, update the checkout and rerun the installer
+to pick up the patched wcmatch dependency. A separate Semgrep on your
+`PATH` still takes precedence and needs its own updates.
 
 Intel Macs are not supported because Semgrep does not publish a build for them.
 

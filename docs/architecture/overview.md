@@ -244,8 +244,8 @@ Dispatch needs no per-tool branch or separate runner table.
 
 Native installs run Trivy, Semgrep and Gitleaks as local executables.
 Neither installer requires Docker. Only the optional ZAP stage runs a sibling container. Its
-[image digest](../reference/configuration.md#fixed-values) selects a fixed
-multi-platform build from the official ZAP registry.
+[image tag](../reference/configuration.md#fixed-values) follows ZAP's stable
+channel. Docker can reuse a cached image until the next pull.
 
 When Warden is *itself* containerised, the report path it wants to
 mount is a path inside its own container, which the host's Docker daemon cannot

@@ -181,7 +181,7 @@ def test_the_scan_integrity_contract_names_live_regression_tests() -> None:
         assert key in (ast.get_docstring(functions[name]) or ""), name
 
 
-def test_the_documented_zap_image_is_pinned_by_digest() -> None:
-    """A moving tag can change the active scanner without a Warden update."""
-    assert re.fullmatch(r"ghcr\.io/zaproxy/zaproxy@sha256:[0-9a-f]{64}", ZAP_IMAGE)
+def test_the_documented_zap_image_tracks_the_stable_tag() -> None:
+    """The optional scanner follows the official stable channel."""
+    assert ZAP_IMAGE == "ghcr.io/zaproxy/zaproxy:stable"
     _require(CONFIG_DOC, f"| ZAP image | `{ZAP_IMAGE}` |")

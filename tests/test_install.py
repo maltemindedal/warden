@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -238,7 +239,18 @@ def test_the_native_installer_reaches_uv_without_docker(
     )
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert "uv\ntool\ninstall\n" in log.read_text(encoding="utf-8")
+    calls = log.read_text(encoding="utf-8")
+    assert "uv\ntool\ninstall\n" in calls
+    assert f"\n--overrides\n{REPO_ROOT / 'uv-tool-overrides.txt'}\n" in calls
+
+
+def test_native_and_locked_installs_require_the_patched_matcher() -> None:
+    """uv tool install ignores project overrides, so both resolvers need the security floor."""
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    native = (REPO_ROOT / "uv-tool-overrides.txt").read_text(encoding="utf-8")
+    requirement = "wcmatch>=11.2,<12"
+    assert requirement in project["tool"]["uv"]["override-dependencies"]
+    assert requirement in native.splitlines()
 
 
 def test_install_sh_on_darwin_x86_64_exits_before_any_check_download_or_install(
@@ -429,13 +441,11 @@ def test_the_installer_and_the_dockerfile_pin_the_same_versions_and_digests() ->
     assert len(_pins(install, r'TRIVY_SHA256="([0-9a-f]{64})"')) == 2
 
 
-def test_the_runtime_image_pins_the_python_base_by_digest() -> None:
-    """A floating tag can change the runtime between builds of the same commit."""
+def test_the_runtime_image_tracks_python_311_slim_trixie() -> None:
+    """Follow base updates without changing the Python minor or Debian release."""
     dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
     stages = re.findall(r"(?im)^FROM[ \t]+(.+)$", dockerfile)
-    assert re.fullmatch(r"python:3\.11-slim-trixie@sha256:[0-9a-f]{64}", stages[-1]), (
-        "Pin the Python base to the multi-platform index digest. See CONTRIBUTING.md."
-    )
+    assert stages[-1] == "python:3.11-slim-trixie"
 
 
 def test_the_uv_pins_in_the_dockerfile_and_both_installers_agree() -> None:

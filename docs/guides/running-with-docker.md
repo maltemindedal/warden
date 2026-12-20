@@ -13,11 +13,10 @@ From a clone of this repository:
 docker build -t warden:local .
 ```
 
-The `Dockerfile` pins the Python 3.11 base and the uv build stage by tag
-and digest. The Python digest selects a multi-platform index covering
-amd64 and arm64. Both native installers pin the same uv version as the
-image. Dependabot tracks both stages. See the
-[update instructions](../../CONTRIBUTING.md#dependencies) when reviewing a new digest.
+The Python base follows `python:3.11-slim-trixie`. A fresh pull can bring
+in Python patch releases and Debian updates. The uv build stage stays
+pinned by version and digest. Both native installers use the same uv
+version. See the [update instructions](../../CONTRIBUTING.md#dependencies).
 
 The build checks the Trivy and Gitleaks release archives against the
 SHA-256 recorded for each architecture and fails on a mismatch. Python

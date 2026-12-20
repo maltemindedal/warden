@@ -25,11 +25,18 @@ version 2 report's `coverage` object for execution evidence.
 ## The workflow in this repository
 
 `.github/workflows/ci.yml` runs on pushes to `main`, on pull requests, and on
-manual dispatch. It has two jobs:
+manual dispatch. It has three jobs, with `native` running on two platforms.
 
 - `quality` runs formatting, linting, type checking and tests, then checks
   all three installed commands against offline fixtures. See
   [Contributing](../../CONTRIBUTING.md).
+- `native` tests Apple Silicon macOS and x64 Windows with Python 3.11.
+  Both runners must complete clean and blocking Semgrep scans with a local
+  rule. macOS also checks the shell launcher and offline fixtures. Windows
+  checks the command and PowerShell wrappers, the other entry points' help
+  output, and uv bootstrap verification with synthetic ZIPs. These checks
+  use a locked project environment. They do not run a full native install,
+  modify user profiles, or verify every scanner on both systems.
 - `scan` runs Warden on this repository via the local action after `quality`
   passes. It uses an empty external config so the checkout cannot change
   Warden's tool selection, sets a 45-minute job timeout and checks the
@@ -45,7 +52,7 @@ To run a DAST scan, trigger the workflow manually from the Actions tab and
 supply the `url` input. On pushes and pull requests that input is empty, so ZAP
 is skipped.
 
-Both jobs declare `permissions: contents: read`, restricting the `GITHUB_TOKEN`
+All jobs declare `permissions: contents: read`, restricting the `GITHUB_TOKEN`
 to the minimum the scan needs.
 
 ## Using Warden from another repository

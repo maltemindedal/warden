@@ -22,9 +22,7 @@ from ._parsers import (
     valid_zap,
 )
 
-ZAP_IMAGE: Final[str] = (
-    "ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c"
-)
+ZAP_IMAGE: Final[str] = "ghcr.io/zaproxy/zaproxy:stable"
 ZAP_HTML_REPORT: Final[str] = "zap.html"
 
 ReportParser = Callable[[object | None, str], list[Finding]]

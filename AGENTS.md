@@ -107,7 +107,7 @@ When a reviewer corrects an agent, fix the mistake and add its rule here. A rule
 - Release-age cooldowns were added in #9, cut in #18 because they blocked a security fix, and removed in #22: keep them out of `pyproject.toml`, the installers and `dependabot.yml`, and take a blocked-fix trade-off to the owner. The self-scan's Medium "missing dependency cooldown" findings follow from that decision and do not fail the gate.
 - The Trivy download in `docker build` can time out (curl exit 28): rerun the build. BuildKit's `SecretsUsedInArgOrEnv` warning on `GIT_CONFIG_KEY_0` is a false positive; that variable turns off the scanned repo's `core.fsmonitor`.
 - `install.sh`, `bin/warden` and `bin/warden.sh` stay mode `100755` (lost once, restored in `853f891`).
-- No CI runs Windows: `install.ps1`, `bin/warden.ps1`, `bin/warden.cmd` and the non-POSIX branches in `tooling.py` are unverified, so say so in the PR when you change them.
+- Check both `native` jobs before merging. Windows x64 covers the wrapper help path, synthetic uv archives and local Semgrep scans. Apple Silicon also runs the offline verifier. Report untested paths such as full native installation, Windows process cleanup and active scans.
 - Semgrep 1.189.0, the locked version, serializes `MEDIUM` as well as `ERROR` and `WARNING`. `tests/fixtures/semgrep.json` still shows `WARNING`. `SEVERITY_ALIASES` maps both vocabularies, so keep both.
 - `ruff format` skips `*.md` on purpose. Ruff 0.17.8, the locked version, formats Python code blocks inside Markdown. Edit Markdown by hand.
 - No check is required on `main`, so `gh pr merge` succeeds with red checks: confirm `quality` and `scan` are green first.
