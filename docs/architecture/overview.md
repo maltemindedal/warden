@@ -272,7 +272,9 @@ without installation. They add no behaviour of their own.
 ## Trust boundaries in CI
 
 The composite Action builds an image, runs it by ID and mounts the checkout
-read-only. A different private directory holds each attempt's evidence.
+read-only. It mounts caller-supplied configuration and local Semgrep
+rules as separate read-only files outside the checkout. A different
+private directory holds each attempt's evidence.
 Only explicit DAST inputs grant access to the Docker socket. That grant
 also gives the container control over the host daemon. Treat the whole
 job as privileged if it uses DAST.

@@ -65,6 +65,7 @@ class Step:
         strict: str = "true",
         config: str = "",
         config_dast: str = "false",
+        semgrep_rules: str = "auto",
         scanner_timeout: str = "600",
         max_report_bytes: str = "",
         status: int = 0,
@@ -88,6 +89,7 @@ class Step:
                 "SCANNER_TIMEOUT": scanner_timeout,
                 "MAX_REPORT_BYTES": max_report_bytes,
                 "INPUT_CONFIG": config,
+                "INPUT_SEMGREP_RULES": semgrep_rules,
             },
             text=True,
             timeout=60,
@@ -328,3 +330,111 @@ def test_action_passes_limits_as_single_values_for_cli_validation(step: Step, ti
         "--dast",
         "disabled",
     ]
+
+
+def test_the_action_selects_registry_rules_by_default(step: Step) -> None:
+    """Existing workflows must retain auto selection and local bundles must be opt-in."""
+    text = ACTION_YML.read_text(encoding="utf-8")
+    start = text.index("  semgrep-rules:\n")
+    assert '    default: "auto"' in text[start : text.index("\n  scanner-timeout:", start)]
+    assert "INPUT_SEMGREP_RULES: ${{ inputs.semgrep-rules }}" in text
+    assert step.run().returncode == 0
+    assert "--semgrep-rules" not in step.warden_args()
+
+
+@pytest.mark.parametrize("with_config", [False, True])
+def test_the_action_mounts_reviewed_semgrep_rules_read_only(step: Step, with_config: bool) -> None:
+    """A trusted bundle can accompany the external policy without granting Docker access."""
+    rules = step.outside / "reviewed rules.json"
+    rules.write_text('{"rules":[{"id":"local"}]}')
+    policy = step.outside / "policy.yaml"
+    policy.write_text("")
+
+    completed = step.run(semgrep_rules=str(rules), config=str(policy) if with_config else "")
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    args = step.docker_args()
+    assert f"{rules}:/warden-semgrep.json:ro" in args
+    assert "docker.sock" not in " ".join(args)
+    expected = ["--config", "/warden-config.yaml", "--strict-config"] if with_config else []
+    assert step.warden_args() == [
+        *expected,
+        "--semgrep-rules",
+        "/warden-semgrep.json",
+        "--dast",
+        "disabled",
+    ]
+    assert (f"{policy}:/warden-config.yaml:ro" in args) == with_config
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "empty",
+        "missing",
+        "directory",
+        "checkout",
+        "link-in",
+        "link-out",
+        "suffix",
+        "colon",
+        "newline",
+    ],
+)
+def test_a_bad_semgrep_rules_input_never_falls_back_to_auto(step: Step, kind: str) -> None:
+    """Fail before Docker even in advisory mode, without echoing workflow input."""
+    rules = step.outside / "private.json"
+    if kind == "directory":
+        rules.mkdir()
+    elif kind in {"checkout", "link-in", "link-out"}:
+        inside = step.workspace / "private.json"
+        if kind == "link-in":
+            inside.write_text("{}")
+            symlink_or_skip(rules, inside)
+        elif kind == "link-out":
+            rules.write_text("{}")
+            symlink_or_skip(inside, rules)
+            rules = inside
+        else:
+            rules = inside
+            rules.write_text("{}")
+    elif kind in {"suffix", "colon", "newline"}:
+        name = {"suffix": "private.yaml", "colon": "private:x.json", "newline": "private\nx.json"}
+        rules = step.outside / name[kind]
+        rules.write_text("{}")
+
+    completed = step.run(semgrep_rules="" if kind == "empty" else str(rules), strict="false")
+
+    assert completed.returncode == 1
+    assert "semgrep-rules" in completed.stdout
+    assert "private" not in completed.stdout + completed.stderr
+    assert not step.docker_log.exists()
+    assert not step.output.exists()
+
+
+@pytest.mark.parametrize("field", ["config", "semgrep_rules"])
+def test_policy_mounts_require_a_resolvable_workspace(step: Step, field: str) -> None:
+    """An unresolved workspace cannot establish whether a policy comes from the checkout."""
+    step.github_workspace = step.workspace / "missing"
+    policy = step.outside / "policy.json"
+    policy.write_text("{}")
+    completed = (
+        step.run(config=str(policy)) if field == "config" else step.run(semgrep_rules=str(policy))
+    )
+
+    assert completed.returncode == 1
+    assert "workspace" in completed.stdout
+    assert not step.docker_log.exists()
+
+
+def test_a_trailing_newline_cannot_change_which_config_gets_mounted(step: Step) -> None:
+    """Shell command substitution used to strip the newline and select the other policy."""
+    (step.outside / "policy.yaml").write_text("")
+    config = step.outside / "policy.yaml\n"
+    config.write_text("tools:\n  zap: false\n")
+
+    completed = step.run(config=str(config))
+
+    assert completed.returncode == 1
+    assert "unsupported mount path" in completed.stdout
+    assert not step.docker_log.exists()

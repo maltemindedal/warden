@@ -250,7 +250,9 @@ arbitrary user ID. Those are internal to the image; see
 
 The default is Semgrep's registry-selected `--config=auto`. The CLI
 accepts a [local JSON bundle](cli.md#local-semgrep-rules) through
-`--semgrep-rules`. The project configuration cannot select a bundle.
+`--semgrep-rules`. The [Action](../guides/ci-github-actions.md#local-semgrep-rules)
+accepts the same bundle through `semgrep-rules`. The project configuration
+cannot select a bundle.
 Disabling Semgrep while requesting one stops the audit.
 
 ## Fixed values
