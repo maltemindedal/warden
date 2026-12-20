@@ -264,7 +264,7 @@ Not configurable, but useful to know:
 | Failing severities | Critical and High |
 | Report directory | `.security_reports/` in the project root |
 | Aggregated report | `security_audit.json` in the project root |
-| ZAP image | `ghcr.io/zaproxy/zaproxy:stable` |
+| ZAP image | `ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c` |
 | Gitleaks mode | `dir` (working tree only) |
 
 Warden runs `gitleaks dir` from the project root. This includes untracked
