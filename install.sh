@@ -12,7 +12,7 @@ UV_BIN_DIR="$HOME/.local/bin"
 
 # What gets downloaded is pinned, and the scanner archives are checked against the SHA-256 of the
 # release. Keep these in step with the Dockerfile, which pins the same versions.
-UV_VERSION="0.13.15"
+UV_VERSION="0.14.0"
 TRIVY_VERSION="0.74.0"
 GITLEAKS_VERSION="8.30.1"
 
@@ -43,9 +43,9 @@ echo "   Detected: $OS_TYPE"
 install_uv() (
 	local asset archive expected digest dir
 	case "$OS_TYPE/$(uname -m)" in
-		Mac/arm64|Mac/aarch64) asset="uv-aarch64-apple-darwin.tar.gz:fd5de59c5e2bb987ee79ecfc4176973a0ad0befa8a8833e2dbf09a17678a6c21" ;;
-		Linux/x86_64|Linux/amd64) asset="uv-x86_64-unknown-linux-musl.tar.gz:9312d81a64fc84137f4dadcd7159dbe5d646abb5d1d409a7f3c5a3ba2f6eed3b" ;;
-		Linux/aarch64|Linux/arm64) asset="uv-aarch64-unknown-linux-musl.tar.gz:eab6756903bfbaf27015064efa62cf673666824af90cae099f5ba309005fd133" ;;
+		Mac/arm64|Mac/aarch64) asset="uv-aarch64-apple-darwin.tar.gz:9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1" ;;
+		Linux/x86_64|Linux/amd64) asset="uv-x86_64-unknown-linux-musl.tar.gz:faea6f7a44be208b108a0356a889cad02491e558920276c8622cf8c9d2caca08" ;;
+		Linux/aarch64|Linux/arm64) asset="uv-aarch64-unknown-linux-musl.tar.gz:b2e6fd5c9810c7a510850c23d53b673c46c38cbdf88c20c20a4e2f2fcc6c699c" ;;
 		*) echo "No pinned uv archive for this platform. Install uv first." >&2; exit 1 ;;
 	esac
 	archive="${asset%:*}"

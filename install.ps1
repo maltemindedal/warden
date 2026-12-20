@@ -4,14 +4,14 @@ Write-Host "Installing Warden..." -ForegroundColor Cyan
 $UvBinPath = Join-Path $HOME ".local\bin"
 
 # uv is installed at a pinned version. install.sh pins the same version.
-$UvVersion = "0.13.15"
+$UvVersion = "0.14.0"
 
 function Install-WardenUv {
     $ErrorActionPreference = 'Stop'
     $assets = @{
-        AMD64 = 'uv-x86_64-pc-windows-msvc.zip:acd56d3aa1f34368c52f7f5d3230abdf3e17f43247c396c0096821f5219b5c6c'
-        ARM64 = 'uv-aarch64-pc-windows-msvc.zip:3992b7145b046670430ef0b7797c6df30072f934c944cc3cd0ef67630eef2055'
-        x86 = 'uv-i686-pc-windows-msvc.zip:912222513e08b4a410b07a06228b2d14dd62537737a45195215cda59c0578c68'
+        AMD64 = 'uv-x86_64-pc-windows-msvc.zip:4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f'
+        ARM64 = 'uv-aarch64-pc-windows-msvc.zip:8499027486706f43a068b484e8ff22cc2eafe84d9207da46de848832544ff404'
+        x86 = 'uv-i686-pc-windows-msvc.zip:47fc25bc672b9c1616e00fb3503ea22187c0d7503d1aab2d9b8d5c8db835844a'
     }
     $arch = $env:PROCESSOR_ARCHITECTURE
     if ($env:PROCESSOR_ARCHITEW6432) { $arch = $env:PROCESSOR_ARCHITEW6432 }
