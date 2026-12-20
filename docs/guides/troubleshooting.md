@@ -222,7 +222,8 @@ directories are the usual causes.
 By default Semgrep uses `--config=auto`, which retrieves rules from its
 registry. This requires network access. Semgrep rejects auto selection
 when metrics are disabled. If you need metrics off, supply a
-[reviewed local bundle](../reference/cli.md#local-semgrep-rules) to the CLI.
+[reviewed local bundle](../reference/cli.md#local-semgrep-rules) to the CLI
+or use the [Action input](ci-github-actions.md#local-semgrep-rules).
 If Semgrep rejects a rule, check its syntax and version requirements.
 Warden does not retry local rule failures with registry rules.
 

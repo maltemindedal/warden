@@ -50,7 +50,8 @@ PowerShell habits and POSIX shells. All four spellings set the same value.
 By default, Warden uses [Semgrep auto](https://docs.semgrep.dev/cli-reference).
 This contacts the registry with the project URL and can send
 [usage metrics](https://docs.semgrep.dev/metrics). The composite Action
-still uses this default.
+uses the same default and accepts a local bundle through its
+[`semgrep-rules` input](../guides/ci-github-actions.md#local-semgrep-rules).
 
 Use `--semgrep-rules PATH` on the CLI to select one trusted UTF-8 `.json`
 file outside the project. Warden resolves the path from the invoking

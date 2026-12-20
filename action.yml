@@ -11,6 +11,9 @@ inputs:
   config-dast:
     description: "Require active scanning of the target in the external config input"
     default: "false"
+  semgrep-rules:
+    description: "Semgrep auto rules or an absolute path to a reviewed JSON bundle outside the checkout"
+    default: "auto"
   scanner-timeout:
     description: "Positive timeout per scanner in seconds"
     default: "600"
@@ -54,6 +57,7 @@ runs:
         SCANNER_TIMEOUT: ${{ inputs.scanner-timeout }}
         MAX_REPORT_BYTES: ${{ inputs.max-report-bytes }}
         INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_SEMGREP_RULES: ${{ inputs.semgrep-rules }}
       run: |
         URL="$INPUT_URL"
         # Bind each value to its option. The CLI validates the numeric ranges.
@@ -69,25 +73,43 @@ runs:
             ;;
         esac
 
-        # A .warden.yaml inside the checkout is part of the change under review, so it cannot
-        # be trusted to say what to scan. A config from outside it is mounted read-only and
-        # used instead: the workspace's own file is not read at all.
-        CONFIG_MOUNT=()
-        if [ -n "$INPUT_CONFIG" ]; then
-          CONFIG_FILE="$(readlink -f -- "$INPUT_CONFIG" || true)"
-          WORKSPACE_DIR="$(readlink -f -- "$GITHUB_WORKSPACE" || true)"
-          if [ ! -f "$CONFIG_FILE" ]; then
-            echo "::error::The config input does not name a file: $INPUT_CONFIG"
+        # Only the caller selects policy. Resolve files on the runner before the
+        # container sees them under fixed names outside the read-only checkout.
+        POLICY_MOUNTS=()
+        mount_policy() {
+          local input="$1" path="$2" destination="$3" file workspace
+          # A command substitution would silently strip trailing newlines.
+          if ! IFS= read -r -d '' workspace < <(readlink -ez -- "$GITHUB_WORKSPACE") ||
+             [[ ! -d "$workspace" || "$workspace" == / ]]; then
+            echo "::error::Cannot resolve the checked-out workspace"
             exit 1
           fi
-          case "$CONFIG_FILE" in
-            "$WORKSPACE_DIR"/*)
-              echo "::error::The config input must point outside the checked-out workspace, or the change under review controls it: $INPUT_CONFIG"
-              exit 1
-              ;;
-          esac
-          CONFIG_MOUNT=(-v "$CONFIG_FILE:/warden-config.yaml:ro")
+          if ! IFS= read -r -d '' file < <(readlink -ez -- "$path") || [[ ! -f "$file" ]]; then
+            echo "::error::The $input input does not name a file"
+            exit 1
+          fi
+          if [[ "$file" == "$workspace"/* ]]; then
+            echo "::error::The $input input must point outside the checked-out workspace"
+            exit 1
+          fi
+          if [[ "$file" == *:* || "$file" == *$'\n'* || "$file" == *$'\r'* ]]; then
+            echo "::error::The $input input contains an unsupported mount path character"
+            exit 1
+          fi
+          if [[ "$input" == semgrep-rules && ( "$file" != "$path" || "$file" != *.json ) ]]; then
+            echo "::error::The semgrep-rules input requires a canonical absolute .json path"
+            exit 1
+          fi
+          POLICY_MOUNTS+=(-v "$file:$destination:ro")
+        }
+
+        if [ -n "$INPUT_CONFIG" ]; then
+          mount_policy config "$INPUT_CONFIG" /warden-config.yaml
           ARGS+=(--config /warden-config.yaml --strict-config)
+        fi
+        if [ "$INPUT_SEMGREP_RULES" != auto ]; then
+          mount_policy semgrep-rules "$INPUT_SEMGREP_RULES" /warden-semgrep.json
+          ARGS+=(--semgrep-rules /warden-semgrep.json)
         fi
 
         case "$CONFIG_DAST" in
@@ -118,7 +140,7 @@ runs:
           "${DOCKER_OPTS[@]}" \
           -v "${GITHUB_WORKSPACE}:/src:ro" \
           -v "$result_root:/output" \
-          "${CONFIG_MOUNT[@]}" \
+          "${POLICY_MOUNTS[@]}" \
           -e GITHUB_WORKSPACE="${GITHUB_WORKSPACE}" \
           "$IMAGE" --output-dir /output/audit --report-version 2 "${ARGS[@]}" || status=$?
 

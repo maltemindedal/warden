@@ -91,6 +91,7 @@ after reviewing artifact access. No files are written back to the checkout.
 | `url` | none | Authorize and request DAST against this target. |
 | `config-dast` | `"false"` | Set to `"true"` to require the target from an external `config`. Incompatible with `url`. |
 | `config` | none | Path to a `.warden.yaml` **outside the checkout**, validated with `--strict-config` and used instead of the repository's own. See [Gating pull requests](#gating-pull-requests). |
+| `semgrep-rules` | `"auto"` | Select registry rules or pass the absolute path to a [reviewed JSON bundle](#local-semgrep-rules) outside the checkout. |
 | `scanner-timeout` | `"600"` | Seconds per scanner. Accepts positive numbers up to 4,294,967, including fractions. Empty or invalid values stop the CLI with exit `2`. |
 | `max-report-bytes` | unset | Optional [raw JSON limit](../reference/report-format.md#input-files) per scanner. Empty uses the CLI default of 64 MiB. |
 | `strict` | `"true"` | Exit `3` when a scanner that ran left no usable report. `false` passes `--no-strict`. Accepts lower-case, title-case or upper-case `true` or `false`, or empty, which counts as `true`; anything else fails the step, so a misspelling cannot switch the check off. |
@@ -100,6 +101,26 @@ after reviewing artifact access. No files are written back to the checkout.
 The `image-id` output identifies the built image on this runner. Consume
 the gate result via the step's exit status. A disabled or missing target
 when DAST was requested counts as incomplete.
+
+### Local Semgrep rules
+
+To use local rules, have a trusted workflow place a reviewed
+[bundle](../reference/cli.md#local-semgrep-rules) in a runner-controlled
+directory. Set `semgrep-rules` to its canonical absolute path, for example
+`${{ runner.temp }}/rules.json`. Use a regular `.json` file with no symlinks
+in the path. Keep it and its parent stable throughout the job.
+
+The Action mounts the file read-only and passes it to Warden. Semgrep
+metrics and version checks are disabled in this mode. An empty or invalid
+input fails the step without falling back to registry rules. Omit the
+input or use `auto` for registry selection. Other tools can still use the
+network.
+
+For pull request gates, also supply a trusted external `config` to keep
+the checkout from choosing exclusions. A policy that disables Semgrep
+while requesting local rules fails before scanning. The Action rejects
+both policy mounts if it cannot resolve the workspace, and rejects
+resolved policy paths containing a colon, carriage return or newline.
 
 ### Scanner deadlines
 
