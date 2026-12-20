@@ -16,10 +16,11 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import ssl
 import sys
 from collections.abc import Callable
-from http.client import HTTPSConnection
 from pathlib import Path
+from urllib.request import HTTPSHandler, OpenerDirector, Request
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMAND = "python3 tools/sync_pins.py"
@@ -45,19 +46,20 @@ ARCHIVE = re.compile(r"(uv-[a-z0-9_-]+\.(?:tar\.gz|zip)):([0-9a-f]{64})")
 
 def release_digests(version: str) -> dict[str, str]:
     """Only a version change needs the upstream release. Tests and --check stay offline."""
-    connection = HTTPSConnection("api.github.com", timeout=30)
-    try:
-        connection.request(
-            "GET",
-            f"/repos/astral-sh/uv/releases/tags/{version}",
-            headers={"User-Agent": "warden-sync-pins"},
-        )
-        response = connection.getresponse()
+    context = ssl.create_default_context()
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.check_hostname = True
+    # Only HTTPS to the release endpoint. Do not follow redirects or use proxy settings.
+    opener = OpenerDirector()
+    opener.add_handler(HTTPSHandler(context=context))
+    request = Request(
+        f"https://api.github.com/repos/astral-sh/uv/releases/tags/{version}",
+        headers={"User-Agent": "warden-sync-pins"},
+    )
+    with opener.open(request, timeout=30) as response:
         if response.status != 200:
             raise SystemExit(f"Could not read uv {version} release (HTTP {response.status})")
         release = json.load(response)
-    finally:
-        connection.close()
     if release["tag_name"] != version or release["draft"] or release["prerelease"]:
         raise SystemExit(f"Expected a published uv {version} release")
     return {
