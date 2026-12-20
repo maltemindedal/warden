@@ -57,6 +57,66 @@ jobs:
       - name: Verify installed commands on offline fixtures
         run: .agents/skills/verify-warden/scripts/verify.sh offline
 
+  native:
+    name: Native smoke (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      UV_LOCKED: "1"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install project
+        run: uv sync --locked
+
+      - name: Check Windows bootstrap and wrappers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -NonInteractive -File ./tests/verify_uv.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./bin/warden.cmd --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv run warden-config --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv run warden-aggregate --help
+
+      - name: Check Apple Silicon launcher and installed commands
+        if: runner.os == 'macOS'
+        run: |
+          test "$(uname -m)" = arm64
+          ./bin/warden --help
+          .agents/skills/verify-warden/scripts/verify.sh offline
+
+      - name: Verify clean and blocking local Semgrep scans
+        shell: bash
+        run: |
+          log="$(mktemp)"
+          uv run pytest -q -rs --color=no \
+            tests/test_scanner_flags.py::test_semgrep_checks_local_rules_with_metrics_disabled | tee "$log"
+          if grep -q '^SKIPPED ' "$log"; then
+            echo "::error::The native scanner test must run."
+            exit 1
+          fi
+
   scan:
     needs: quality
     timeout-minutes: 45
