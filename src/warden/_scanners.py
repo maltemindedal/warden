@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, LiteralString
+from typing import Final, LiteralString, assert_never
 
 from . import _fs as fs
+from ._json import as_mapping, get_string, iter_list_items
 from ._models import Finding
 from ._parsers import (
     parse_gitleaks,
@@ -37,6 +39,7 @@ class ScanRequest:
     report_path: Path
     exclude_dirs: tuple[str, ...] = ()
     url: str = ""
+    semgrep_rules: Path | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -143,11 +146,71 @@ def _build_trivy_command(request: ScanRequest) -> Command:
     return Command(args=args, cwd=request.project_root)
 
 
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate key")
+    return fields
+
+
+def _reject_nonfinite(value: str) -> None:
+    raise ValueError(f"{value} is not a JSON number")
+
+
+def semgrep_rules_problem(path: Path, project_root: Path) -> str | None:
+    """Check the caller's resolved bundle before any scan. Semgrep checks rule syntax."""
+    if path.is_relative_to(project_root) or path.suffix != ".json":
+        return "expected a .json file outside the project"
+    match fs.read_text(
+        path, accept=fs.Accept.REGULAR_NO_LINK, max_bytes=4 * 1024 * 1024, encoding="utf-8"
+    ):
+        case fs.Text(text):
+            try:
+                root = as_mapping(
+                    json.loads(
+                        text, object_pairs_hook=_unique_fields, parse_constant=_reject_nonfinite
+                    )
+                )
+            except (ValueError, RecursionError):
+                return "expected JSON with unique keys within parser limits"
+        case fs.Absent():
+            return "file does not exist"
+        case fs.NotRegular():
+            return "expected a regular file"
+        case fs.Unreadable(reason) | fs.Unlocatable(reason):
+            return f"cannot read rules ({reason})"
+        case _ as unreachable:
+            assert_never(unreachable)
+
+    # Even --strict accepts {"rules": []} and reports a clean scan.
+    rules = root.get("rules") if root is not None else None
+    if not isinstance(rules, list) or not rules:
+        return "expected a nonempty rules array"
+    ids: set[str] = set()
+    for item in iter_list_items(rules):
+        rule = as_mapping(item)
+        if rule is None or (rule_id := get_string(rule, "id")) is None:
+            return "each rule needs a nonempty string id"
+        if rule_id in ids:
+            return "rule ids must be unique"
+        ids.add(rule_id)
+    return None
+
+
 def _build_semgrep_command(request: ScanRequest) -> Command:
+    config = ["--config=auto"]
+    if request.semgrep_rules is not None:
+        config = [
+            f"--config={request.semgrep_rules}",
+            "--metrics=off",
+            "--disable-version-check",
+            "--no-rewrite-rule-ids",
+            "--strict",
+        ]
     args = [
         fs.dependency_command("semgrep"),
         "scan",
-        "--config=auto",
+        *config,
         "--json",
         "--output",
         str(request.report_path),

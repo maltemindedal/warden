@@ -98,6 +98,7 @@ class CliOptions:
     report_version: int = 1
     output_dir: Path | None = None
     dast: Literal["auto", "disabled", "required"] = "auto"
+    semgrep_rules: Path | None = None
     max_report_bytes: int = DEFAULT_REPORT_BYTES
 
 

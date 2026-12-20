@@ -1223,3 +1223,92 @@ def test_a_timeout_cannot_hide_a_blocking_finding_from_another_scanner(tmp_path:
     assert data["coverage"]["outcomes"]["Trivy"]["timed_out"] is True
     assert data["coverage"]["complete"] is False
     assert data["summary"]["total_issues"] == 1
+
+
+def test_an_explicit_rule_bundle_replaces_auto_without_touching_the_other_scanners(
+    tmp_path: Path,
+) -> None:
+    """A local policy must never also select registry rules or inherit metrics opt-in."""
+    project = tmp_path / "source"
+    project.mkdir()
+    rules = tmp_path / "my rules.json"
+    rules.write_text('{"rules":[{"id":"local"}]}', encoding="utf-8")
+    runner = RecordingRunner(report_texts=USABLE_REPORTS)
+    status = cli.main(
+        ["--project-root", str(project), "--semgrep-rules", str(rules)], runner=runner
+    )
+
+    assert status == 0
+    assert len(runner.commands) == 3
+    command = runner.commands[1]
+    assert [a for a in command.args if a.startswith("--config")] == [f"--config={rules.resolve()}"]
+    assert {"--metrics=off", "--disable-version-check", "--no-rewrite-rule-ids", "--strict"} <= set(
+        command.args
+    )
+    for other in (runner.commands[0], runner.commands[2]):
+        assert not any(str(rules) in arg for arg in other.args)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"",
+        b"not-json",
+        b"\xff",
+        b'{"rules":[]}',
+        b'{"rules":[null]}',
+        b'{"rules":[{}]}',
+        b'{"rules":[{"id":"x"},{"id":"x"}]}',
+        b'{"rules":[{"id":"x","metadata":NaN}]}',
+        b'{"rules":[{"id":"x"}],"rules":[]}',
+        b'{"rules":[],"rules":[{"id":"x"}]}',
+        b"[" * 12000 + b"]" * 12000,
+        pytest.param(b" " * (4 * 1024 * 1024) + b'{"rules":[{"id":"x"}]}', id="over-limit"),
+    ],
+    ids=lambda value: repr(value[:35]),
+)
+def test_a_bad_rule_bundle_stops_before_any_scanner_or_write_even_in_advisory_mode(
+    tmp_path: Path, content: bytes, capsys: CaptureFixture[str]
+) -> None:
+    """An empty Semgrep rule list can return zero with no findings or diagnostics."""
+    rules = tmp_path / "rules.json"
+    rules.write_bytes(content)
+    project = tmp_path / "source"
+    project.mkdir()
+    runner = RecordingRunner()
+    status = cli.main(
+        ["--project-root", str(project), "--semgrep-rules", str(rules), "--no-strict"],
+        runner=runner,
+    )
+    assert status == 1
+    assert "--semgrep-rules" in capsys.readouterr().err
+    assert not runner.commands
+    assert not list(project.iterdir())
+
+
+@pytest.mark.parametrize("kind", ["missing", "directory", "project-link", "disabled"])
+def test_a_local_rules_request_cannot_be_ignored_or_controlled_by_the_checkout(
+    tmp_path: Path, kind: str, capsys: CaptureFixture[str]
+) -> None:
+    """Resolve links before checking policy location and reject a disabled scanner."""
+    project = tmp_path / "source"
+    project.mkdir()
+    rules = tmp_path / "rules.json"
+    bundle = '{"rules":[{"id":"local"}]}'
+    if kind == "directory":
+        rules.mkdir()
+    elif kind == "project-link":
+        target = project / "rules.json"
+        target.write_text(bundle, encoding="utf-8")
+        symlink_or_skip(rules, target)
+    elif kind == "disabled":
+        rules.write_text(bundle, encoding="utf-8")
+        (project / ".warden.yaml").write_text("tools:\n  semgrep: false\n", encoding="utf-8")
+    runner = RecordingRunner()
+    status = cli.main(
+        ["--project-root", str(project), "--semgrep-rules", str(rules)], runner=runner
+    )
+    assert status == 1
+    assert "--semgrep-rules" in capsys.readouterr().err
+    assert not runner.commands
+    assert not (project / ".security_reports").exists()
