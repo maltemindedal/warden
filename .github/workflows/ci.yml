@@ -54,6 +54,9 @@ jobs:
       - name: Pytest
         run: uv run pytest
 
+      - name: Verify installed commands on offline fixtures
+        run: .agents/skills/verify-warden/scripts/verify.sh offline
+
   scan:
     needs: quality
     timeout-minutes: 45

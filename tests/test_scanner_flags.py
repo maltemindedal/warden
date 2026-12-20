@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -216,3 +217,54 @@ def test_semgrep_checks_local_rules_with_metrics_disabled(
         assert report["coverage"]["complete"] is True
         assert report["summary"]["tools_run"] == ["Semgrep"]
         assert [f["rule_id"] for f in report["findings"]] == ["local-print"] * expected
+
+
+@pytest.mark.skipif(os.name != "posix", reason="uses the POSIX scripts directory and system PATH")
+def test_installed_warden_finds_semgrep_outside_path(tmp_path: Path) -> None:
+    """uv tool install exposes Warden but keeps Semgrep in the private Python environment."""
+    project = tmp_path / "source"
+    project.mkdir()
+    (project / "example.py").write_text("print(42)\n", encoding="utf-8")
+    (project / ".warden.yaml").write_text(
+        "tools:\n  trivy: false\n  gitleaks: false\n  zap: false\n", encoding="utf-8"
+    )
+    # Keep system tools for Git and certificate lookup without exposing an external Semgrep.
+    system_path = os.pathsep.join(
+        folder
+        for folder in os.defpath.split(os.pathsep)
+        if shutil.which("semgrep", path=folder) is None
+    )
+    result = tmp_path / "audit"
+    completed = subprocess.run(
+        [
+            str(Path(sys.executable).with_name("warden")),
+            "--project-root",
+            str(project),
+            "--output-dir",
+            str(result),
+            "--semgrep-rules",
+            str(_local_rules(tmp_path)),
+            "--report-version",
+            "2",
+            "--dast",
+            "disabled",
+            "--timeout",
+            "60",
+        ],
+        cwd=tmp_path,
+        env={
+            "HOME": str(tmp_path),
+            "PATH": system_path,
+            "SEMGREP_SETTINGS_FILE": str(tmp_path / "settings.yml"),
+            "SEMGREP_SEND_METRICS": "off",
+        },
+        capture_output=True,
+        text=True,
+        timeout=90,
+        check=False,
+    )
+    assert completed.returncode == 1, completed.stdout + completed.stderr
+    report = json.loads((result / "security_audit.json").read_text(encoding="utf-8"))
+    assert report["coverage"]["complete"] is True
+    assert report["summary"]["tools_run"] == ["Semgrep"]
+    assert [finding["rule_id"] for finding in report["findings"]] == ["local-print"]

@@ -28,13 +28,14 @@ uv run warden --help
 
 ## The quality gate
 
-Four checks, each run by CI in this order. Run them locally before pushing:
+Run these checks in CI order before pushing:
 
 ```bash
 uv run ruff format --check .
 uv run ruff check .
 uv run ty check
 uv run pytest
+.agents/skills/verify-warden/scripts/verify.sh offline
 ```
 
 To apply formatting rather than only check it:
@@ -51,6 +52,7 @@ uv run ruff format .
 | `ruff check` | `[tool.ruff.lint]` | Rule sets `B`, `BLE`, `E`, `F`, `I`, `PGH`, `S`, `UP`, `W`. Import sorting is included via `I`; `S` is the bandit security rules (asserts and list-form `subprocess` calls are allowed in tests). |
 | `ty check` | `[tool.ty.*]` | **All rules as errors.** Targets Python 3.11 across `src` and `tests`. |
 | `pytest` | `[tool.pytest.ini_options]` | Tests live in `tests/`, with `src` on the path. Unknown markers and config keys, any warning, and an `xfail` that passes are all errors. |
+| `verify.sh offline` | `.agents/skills/verify-warden/` | Exercise all three installed commands with local fixtures. Check config precedence, strict mode and aggregation without starting scanners. |
 
 ty runs with every rule promoted to an error (`[tool.ty.rules] all = "error"`),
 so new code needs complete type annotations, and an ignore comment that is no
@@ -140,7 +142,7 @@ together (a test fails if the two disagree).
 `.github/workflows/ci.yml` runs on pushes to `main`, on pull requests, and on
 manual dispatch:
 
-- `quality` runs the four checks above on Ubuntu with Python 3.11, installing
+- `quality` runs the five checks above on Ubuntu with Python 3.11, installing
   with `uv sync --locked` and `UV_LOCKED=1`, so it fails on a stale `uv.lock`.
 - `scan` runs Warden against this repository through the action after
   `quality` passes. The action's `strict` input defaults to `true`, so a scanner

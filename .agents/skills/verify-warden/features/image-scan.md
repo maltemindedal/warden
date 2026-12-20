@@ -17,6 +17,11 @@ A temporary project with a synthetic rule exercises Gitleaks through the
 Warden CLI. A clean file set and an excluded match pass. A working file
 with a visible match fails the gate with redacted evidence.
 
+Local Semgrep rules check clean and blocking results with metrics off.
+A separate installed-command test limits `PATH` to system directories
+without Semgrep. Warden must find the executable in its own Python
+environment and report the expected blocking rule.
+
 ## Self-scan
 
 `verify.sh image` includes the flag checks and runs the same image on the
