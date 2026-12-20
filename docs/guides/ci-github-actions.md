@@ -87,7 +87,7 @@ after reviewing artifact access. No files are written back to the checkout.
 | --- | --- | --- |
 | `url` | none | Authorize and request DAST against this target. |
 | `config-dast` | `"false"` | Set to `"true"` to require the target from an external `config`. Incompatible with `url`. |
-| `config` | none | Path to a `.warden.yaml` **outside the checkout**, used instead of the repository's own. See [Gating pull requests](#gating-pull-requests). |
+| `config` | none | Path to a `.warden.yaml` **outside the checkout**, validated with `--strict-config` and used instead of the repository's own. See [Gating pull requests](#gating-pull-requests). |
 | `strict` | `"true"` | Exit `3` when a scanner that ran left no usable report. `false` passes `--no-strict`. Accepts lower-case, title-case or upper-case `true` or `false`, or empty, which counts as `true`; anything else fails the step, so a misspelling cannot switch the check off. |
 | `upload-artifact` | `"false"` | Upload only the current aggregate. It can contain sensitive data. |
 | `artifact-name` | `"warden-report"` | Name of the uploaded artifact. |
@@ -124,6 +124,12 @@ path inside the checkout, symlinks resolved, and one that is not a file):
   with:
     config: ${{ runner.temp }}/warden.yaml
 ```
+
+**Migration for external policies.** Correct any warnings, duplicate
+settings or ambiguous values in the [policy file](../reference/configuration.md#validating-an-explicit-policy).
+A rejected policy exits `1` before scanning and produces no artifact, even
+with `strict: false`. An empty file still requests the default static scan.
+Omitting the input keeps the checkout's usual warning behavior.
 
 It only helps if the workflow that names it is not itself taken from the change: a
 pull request can edit a `pull_request` workflow, including the step that writes the

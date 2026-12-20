@@ -176,7 +176,13 @@ def test_a_config_from_outside_the_checkout_is_mounted_read_only_and_used(step: 
 
     assert completed.returncode == 0, completed.stderr
     assert f"{config.resolve()}:/warden-config.yaml:ro" in step.docker_args()
-    assert step.warden_args() == ["--config", "/warden-config.yaml", "--dast", "disabled"]
+    assert step.warden_args() == [
+        "--config",
+        "/warden-config.yaml",
+        "--strict-config",
+        "--dast",
+        "disabled",
+    ]
 
 
 def test_a_config_inside_the_checkout_is_refused_before_anything_runs(step: Step) -> None:
@@ -247,7 +253,13 @@ def test_a_directory_whose_name_only_starts_like_the_workspace_is_outside_it(
     completed = step.run(config=str(config))
 
     assert completed.returncode == 0, completed.stdout
-    assert step.warden_args() == ["--config", "/warden-config.yaml", "--dast", "disabled"]
+    assert step.warden_args() == [
+        "--config",
+        "/warden-config.yaml",
+        "--strict-config",
+        "--dast",
+        "disabled",
+    ]
 
 
 def test_the_upload_step_does_not_publish_hidden_files() -> None:
@@ -283,6 +295,7 @@ def test_config_dast_requires_caller_authorization_and_an_external_file(step: St
     assert step.run(config=str(cfg)).returncode == 0
     assert "--group-add" not in step.docker_args()
     assert step.run(config=str(cfg), config_dast="true").returncode == 0
+    assert "--strict-config" in step.warden_args()
     assert step.warden_args()[-2:] == ["--dast", "required"]
     assert "--group-add" in step.docker_args()
     assert any(arg.startswith("WARDEN_HOST_REPORT_DIR=") for arg in step.docker_args())

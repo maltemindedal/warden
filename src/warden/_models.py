@@ -91,6 +91,7 @@ class CliOptions:
     config_path: Path | None = None
     timeout: float | None = None
     strict: bool = True
+    strict_config: bool = False
     report_version: int = 1
     output_dir: Path | None = None
     dast: Literal["auto", "disabled", "required"] = "auto"

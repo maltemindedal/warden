@@ -432,6 +432,94 @@ def _strict(tmp_path: Path, runner: RecordingRunner, *extra: str) -> int:
     return cli.main(["--project-root", str(tmp_path), *extra], runner=runner)
 
 
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("tools:\n  semgrep: ture", "counts as false"),
+        ("tools:\n  semgrepp: true", "unknown tool"),
+        ("tools:\n  semgrep: true\n  semgrep: false", "duplicate tool"),
+        ("tools:\n  semgrep: true\ntools:\n  trivy: false", "duplicate key"),
+        ("tools:\n  semgrep: 2", "boolean"),
+        ("tools:\n  semgrep: true\n    trivy: false", "indentation"),
+        ("target_url: missing-scheme", "invalid target URL"),
+        ("tools:\n \tsemgrep: true", "non-space indentation"),
+        ("url: false", "url is not a string"),
+        ('url: ""\ntarget_url: ""', "both"),
+        ("exclude_dirs:\n  - true", "nonempty string"),
+        ("exclude_dirs:\n  -vendor", "list entry"),
+        ("exclude_dirs: [vendor]", "not a list"),
+        ("exclude_dirs:\n  - bad\x00path", "NUL"),
+        ("exclude_dirs:\n  - 'vendor", "quote"),
+        ("---", "ignored"),
+        ("threshold: low", "unknown key"),
+        (None, "does not exist"),
+    ],
+)
+def test_strict_config_stops_before_writing_or_launching_scanners(
+    tmp_path: Path, capsys: CaptureFixture[str], text: str | None, reason: str
+) -> None:
+    """POLICY-001. A bad policy must not narrow the scan, even with advisory coverage."""
+    policy = tmp_path / "policy.yaml"
+    if text is not None:
+        policy.write_text(text, encoding="utf-8")
+    runner = RecordingRunner(report_texts=USABLE_REPORTS)
+
+    assert _strict(tmp_path, runner, "--config", str(policy), "--strict-config", "--no-strict") == 1
+
+    assert reason in capsys.readouterr().err
+    assert not runner.commands
+    assert not (tmp_path / ".security_reports").exists()
+    assert not (tmp_path / "security_audit.json").exists()
+
+
+@pytest.mark.parametrize(
+    "text", ["", 'exclude_dirs:\n  - "build#1"\ntools:\n  semgrep: "yes"\n  zap: 0']
+)
+def test_strict_config_accepts_empty_and_explicit_static_policies(
+    tmp_path: Path, text: str
+) -> None:
+    """The self-scan uses an empty external file to enable all three static scanners."""
+    policy = tmp_path / "policy.yaml"
+    policy.write_text(text, encoding="utf-8")
+    runner = RecordingRunner(report_texts=USABLE_REPORTS)
+
+    assert _strict(tmp_path, runner, "--config", str(policy), "--strict-config") == 0
+    assert len(runner.commands) == 3
+
+
+def test_a_local_config_keeps_its_last_override_without_strict_config(tmp_path: Path) -> None:
+    """Existing CLI callers keep warning-only resolution until they request validation."""
+    policy = tmp_path / ".warden.yaml"
+    policy.write_text("tools:\n  semgrep: true\n  semgrep: ture\n", encoding="utf-8")
+    runner = RecordingRunner(report_texts=USABLE_REPORTS)
+
+    assert _strict(tmp_path, runner) == 0
+    assert len(runner.commands) == 2
+
+
+def test_strict_config_preserves_previous_reports_on_rejection(tmp_path: Path) -> None:
+    """Preflight must finish before the local output directory is cleaned."""
+    policy = tmp_path / "policy.yaml"
+    policy.write_text("tools: invalid", encoding="utf-8")
+    report = tmp_path / "security_audit.json"
+    report.write_text("previous", encoding="utf-8")
+    runner = RecordingRunner()
+
+    assert _strict(tmp_path, runner, "--config", str(policy), "--strict-config") == 1
+    assert report.read_text(encoding="utf-8") == "previous"
+    assert not runner.commands
+
+
+def test_strict_config_requires_an_explicit_policy(
+    tmp_path: Path, capsys: CaptureFixture[str]
+) -> None:
+    """A missing policy argument must never select the checkout's own settings."""
+    with pytest.raises(SystemExit) as exc:
+        _strict(tmp_path, RecordingRunner(), "--strict-config")
+    assert exc.value.code == 2
+    assert "--strict-config requires --config" in capsys.readouterr().err
+
+
 def test_strict_passes_when_every_scanner_that_ran_left_a_usable_report(
     tmp_path: Path, capsys: CaptureFixture[str]
 ) -> None:

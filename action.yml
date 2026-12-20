@@ -6,7 +6,7 @@ inputs:
     description: "Optional DAST target URL"
     required: false
   config:
-    description: "Path to a .warden.yaml OUTSIDE the checkout, used instead of the one in the repository (for pull request gates)"
+    description: "Path to a validated .warden.yaml OUTSIDE the checkout, used instead of the one in the repository (for pull request gates)"
     required: false
   config-dast:
     description: "Require active scanning of the target in the external config input"
@@ -77,7 +77,7 @@ runs:
               ;;
           esac
           CONFIG_MOUNT=(-v "$CONFIG_FILE:/warden-config.yaml:ro")
-          ARGS+=(--config /warden-config.yaml)
+          ARGS+=(--config /warden-config.yaml --strict-config)
         fi
 
         case "$CONFIG_DAST" in
