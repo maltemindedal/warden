@@ -13,8 +13,7 @@
 # uv, pinned by version and digest and copied in as a binary: nothing is piped into a shell.
 FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
 
-# Pin the multi-platform index so amd64 and arm64 use the same release.
-FROM python:3.11-slim-trixie@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf
+FROM python:3.11-slim-trixie
 
 # The scanner versions and the SHA-256 of the release archive for each architecture. Every
 # download is checked against these, so changing a version means changing its digests too
