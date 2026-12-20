@@ -169,7 +169,7 @@ def test_a_report_that_cannot_be_read_is_named_by_its_file_name_and_not_its_path
 ) -> None:
     """The warning used to end in `str(OSError)`, which repeats the whole report path: text the
     project controls, after a file name that already says which report it is."""
-    (tmp_path / "trivy.json").mkdir()
+    (tmp_path / "trivy.json").write_bytes(b"\xff")
 
     build_report(tmp_path)
 
@@ -424,3 +424,44 @@ def test_a_report_dir_that_cannot_be_looked_up_is_not_called_missing(
     assert exit_info.value.code == 2
     assert not output_file.exists()
     assert f"cannot be looked up: {os.strerror(errno.ENAMETOOLONG)}" in error
+
+
+def test_a_directory_at_a_report_name_fails_without_exposing_the_parent_path(
+    tmp_path: Path, capsys: CaptureFixture[str]
+) -> None:
+    """Refusing nonregular files must preserve the filename-only diagnostic."""
+    (tmp_path / "trivy.json").mkdir()
+    target = tmp_path / "out.json"
+
+    assert main([str(tmp_path), str(target)]) == 1
+    captured = capsys.readouterr()
+    assert "trivy.json" in captured.err and "a directory" in captured.err
+    assert str(tmp_path) not in captured.err
+    assert "PASS" not in captured.out
+    assert not target.exists()
+
+
+def test_the_report_budget_counts_bytes_and_accepts_the_exact_limit(
+    tmp_path: Path, capsys: CaptureFixture[str]
+) -> None:
+    """An extra byte must stop aggregation before replacing the previous output."""
+    report = tmp_path / "trivy.json"
+    text = '{"Name":"é"}'.encode()
+    report.write_bytes(text)
+    target = tmp_path / "out.json"
+    args = [str(tmp_path), str(target), "--max-report-bytes", str(len(text))]
+
+    assert main(args) == 0
+    target.write_text("previous")
+    report.write_bytes(text + b" ")
+    assert main(args) == 1
+    assert "larger than" in capsys.readouterr().err
+    assert target.read_text() == "previous"
+
+
+def test_the_default_report_budget_rejects_a_large_sparse_file(tmp_path: Path) -> None:
+    """Enforce the production default before attempting to decode the input."""
+    with (tmp_path / "trivy.json").open("wb") as handle:
+        handle.truncate(64 * 1024 * 1024 + 1)
+    with pytest.raises(JsonLimitError, match="larger than 67108864 bytes"):
+        load_json(tmp_path / "trivy.json")

@@ -34,6 +34,21 @@ files are skipped without error, which is how disabled tools are handled.
 
 ZAP also writes `zap.html`, which is not read by the aggregator.
 
+**Input limits.** Supply regular files at these names. Both commands
+reject symlinks, pipes, devices, directories and files larger than
+64 MiB (67,108,864 bytes) each by default. A file exactly at the limit is
+accepted. The CLI flag `--max-report-bytes` sets the limit in bytes from
+1 through 1,073,741,824. The Action uses the default. Measure available
+memory before raising it. Decoded values, findings, the final aggregate
+and the scanner processes themselves can all consume additional memory.
+
+On refusal the command exits `1` without publishing a new aggregate,
+even with `--no-strict`. Never reuse a previous aggregate after an error.
+Warden leaves the raw input intact and allows remaining scanners to run.
+If only the indented rewrite would exceed the limit, Warden warns and
+keeps the original JSON, including any Gitleaks findings that would
+otherwise be removed by exclusions.
+
 ## Schema
 
 ```json

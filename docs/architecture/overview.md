@@ -42,7 +42,7 @@ All under `src/warden/`.
 | `aggregate.py` | Assembles the report from the parsed findings and writes it. Also the `warden-aggregate` entry point. |
 | `_parsers.py` | Turns each tool's JSON into `Finding` records and normalises severities. |
 | `_summary.py` | Creates a `Verdict` with counts, a category breakdown, and the build result, then lays out the terminal summary. |
-| `_json.py` | Type-narrowing helpers for walking untrusted JSON, and the reader and writer of JSON files. A file it cannot parse comes back as an error, not a printed warning; one that is valid JSON but more than Python can parse raises `JsonLimitError`; and one that cannot be looked up raises `ProjectIOError`. |
+| `_json.py` | Reads and writes JSON and narrows types during parsing. Malformed JSON returns an error value. Byte and parser limits raise `JsonLimitError`, nonregular inputs raise `ReportInputError` and failed lookups raise `ProjectIOError`. |
 | `_scanners.py` | One `Scanner` record per tool Warden knows about, the registry of them, and the code that builds each one's command line. |
 | `_models.py` | Shared dataclasses, typed dicts, and constants. No logic. |
 | `_fs.py` | The only module that touches the file system. A read returns an outcome (the text, absent, not a regular file, unlocatable, unreadable) and never raises. A write, a delete or a lookup raises `ProjectIOError` and nothing else. Text UTF-8 cannot encode (a lone surrogate) is written as its escape rather than raising. |
@@ -79,12 +79,13 @@ the bytes need not be text. Each of those once ended a run in a traceback, so
 `_fs` gives a caller no call that raises one. A read returns a value from a
 closed set (`Text`, `Absent`, `NotRegular`, `Unlocatable`, `Unreadable`), and
 the caller's `match` says what each means. For `.warden.yaml` and `.gitignore`
-every one is a warning. For a scanner report, `Unlocatable` raises instead: the
-report may be there and hold findings, so the audit fails rather than pass
-without them. A write goes through a `WritableFile`, whose constructor records
+every one is a warning. Scanner reports require a regular file, a successful
+lookup and a bounded read. `Unreadable.over_limit` distinguishes a size
+refusal from a decode failure. A write goes through a `WritableFile`, whose
+constructor records
 what a symlink at the name means: `owned_file` replaces it, for a name Warden
-owns, and `as_given` writes through it, for a path the user typed and for a
-report a scanner wrote. A failed write, delete or lookup raises
+owns, including raw report rewrites. `as_given` follows a user-supplied
+aggregate output path. A failed write, delete or lookup raises
 `ProjectIOError`, whose text is the path and the reason. `cli` catches it
 around the two steps it has a better message for. Every console script's `main`
 is wrapped in `out.entry_point`, which turns one that nobody caught into
@@ -146,7 +147,12 @@ parses but is not the shape its scanner writes is handled the same way: its
 parser finds nothing in it, `aggregate` warns, and the scanner is left out of
 `tools_run`.
 
-A report that is valid JSON but more than Python can parse is the exception.
+Aggregation validates and parses one raw report at a time, keeping findings
+and releasing the decoded input before loading the next. The [byte limit](../reference/report-format.md#input-files)
+applies during both tidying and aggregation. A refused input fails closed.
+If indentation alone would exceed the budget, the original remains usable.
+
+Python's own parser limits also fail the audit.
 `json.loads` gives up on nesting past the recursion limit (about 1,000 levels on
 3.11, 10,000 from 3.12) and on an integer of more than 4,300 digits, and such a
 report may hold findings, so `load_json` raises `JsonLimitError` rather than
@@ -164,8 +170,8 @@ still collected and reported.
 `_summary.judge` reads that constant and returns a `Verdict` with the failing
 severities, counts, and table breakdown. `Verdict.failed` derives its value from
 the failing severities, so the exit code and the `PASS` or `FAIL` line use the
-same decision. `aggregate.generate_report` returns the verdict, and
-`cli.run_audit` converts it to an exit code. `_summary.print_summary` only
+same decision. `cli.run_audit` uses the verdict to select the exit code.
+`_summary.print_summary` only
 renders the verdict. `cli` calls it once it knows whether strict holds the run to
 be incomplete, and then the line reads `INCOMPLETE` where it would read `PASS`,
 so a run that exits `3` never prints `PASS`. `warden-aggregate` has no strict

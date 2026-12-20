@@ -80,7 +80,7 @@ You should see:
 usage: warden [-h] [-u URL] [--project-root PROJECT_ROOT] [--config CONFIG]
               [--strict-config] [--strict] [--no-strict] [--timeout SECONDS]
               [--report-version {1,2}] [--output-dir OUTPUT_DIR]
-              [--dast {auto,disabled,required}]
+              [--dast {auto,disabled,required}] [--max-report-bytes BYTES]
 
 Run the Warden security audit.
 ```

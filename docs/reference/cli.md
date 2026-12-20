@@ -20,7 +20,7 @@ exits non-zero if any Critical or High finding is present.
 usage: warden [-h] [-u URL] [--project-root PROJECT_ROOT] [--config CONFIG]
               [--strict-config] [--strict] [--no-strict] [--timeout SECONDS]
               [--report-version {1,2}] [--output-dir OUTPUT_DIR]
-              [--dast {auto,disabled,required}]
+              [--dast {auto,disabled,required}] [--max-report-bytes BYTES]
 ```
 
 ### Options
@@ -35,6 +35,7 @@ usage: warden [-h] [-u URL] [--project-root PROJECT_ROOT] [--config CONFIG]
 | `--no-strict` | off | Turn strict off: a scanner that left no usable report is only a warning, and the run can print `PASS`. When both flags are given, the last one wins. |
 | `--report-version` | `1` | Select `2` to include [execution and coverage evidence](report-format.md#coverage). |
 | `--output-dir` | unset | Create a fresh directory outside the project. Its parent must exist. Write the aggregate and `.security_reports/` there and leave the project's ignore file untouched. Reuse fails with exit 1. |
+| `--max-report-bytes` | `67108864` | [Limit each raw scanner JSON file](report-format.md#input-files) to 1 through 1,073,741,824 bytes. |
 | `--dast` | `auto` | `auto` honors the resolved target. `disabled` refuses it. `required` counts a missing or disabled target as incomplete. Conflicts follow the strict policy. |
 | `--timeout` | none | Stop any single scanner that runs longer than this many seconds (a number greater than 0 and at most 4294967). See [Behaviour](#behaviour). |
 | `-h`, `--help` | Not applicable | Print usage and exit. |
@@ -127,7 +128,7 @@ PowerShell habits and POSIX shells. All four spellings set the same value.
 | Code | Meaning |
 | --- | --- |
 | `0` | No Critical or High findings. Printed as `PASS`. |
-| `1` | A policy rejected by `--strict-config` stops the run before any scan or write. A Critical or High finding prints `FAIL` and also exits `1`. Other failures occur when a path Warden owns cannot be used (`.security_reports` is a regular file, a report in it is a directory, `security_audit.json` is a directory) or a report is more JSON than Python can parse (nested past about 1,000 levels on Python 3.11 or 10,000 from 3.12, or holding an integer of more than 4,300 digits), which may hold findings, reported once every scanner has run. Both of the last two are printed as `warden: error: ...` on stderr, and neither writes `security_audit.json`. Any other path Warden cannot look up, write or delete ends the run the same way, as `warden: error: <path>: <reason>`. |
+| `1` | Oversized reports, links and nonregular reports fail aggregation even with `--no-strict`. A policy rejected by `--strict-config` stops the run before any scan or write. A Critical or High finding prints `FAIL` and also exits `1`. Other failures occur when a path Warden owns cannot be used (`.security_reports` is a regular file, a report in it is a directory, `security_audit.json` is a directory) or a report is more JSON than Python can parse (nested past about 1,000 levels on Python 3.11 or 10,000 from 3.12, or holding an integer of more than 4,300 digits), which may hold findings, reported once every scanner has run. Both of the last two are printed as `warden: error: ...` on stderr, and neither writes `security_audit.json`. Any other path Warden cannot look up, write or delete ends the run the same way, as `warden: error: <path>: <reason>`. |
 | `2` | Invalid arguments, including `--strict-config` without `--config`, a `--project-root` that is not an existing directory or that cannot be looked up (`warden: error: --project-root <path> cannot be looked up: <reason>`), and a `--project-root` or `--config` that cannot be resolved because it is a symbolic link loop (`warden: error: argument --config: cannot resolve <path>: symbolic link loop`). Nothing is scanned or written. |
 | `3` | No finding failed the build, but execution or report validation failed, a target was refused or required and absent, no scanner ran, or a config file could not be read. Printed as `INCOMPLETE` in the summary, then a `STRICT:` line and `AUDIT INCOMPLETE!`. Never with `--no-strict`. The report is still written. |
 
@@ -200,21 +201,20 @@ Merges existing scanner JSON reports into a single report without running any
 scanners.
 
 ```
-usage: warden-aggregate [-h] report_dir output_file
+usage: warden-aggregate [-h] [--max-report-bytes BYTES] report_dir output_file
 ```
 
 | Argument | Effect |
 | --- | --- |
+| `--max-report-bytes` | Per-file byte limit for raw JSON. Defaults to 67,108,864 bytes (64 MiB), with the same range as `warden`. |
 | `report_dir` | Directory holding `trivy.json`, `semgrep.json`, `gitleaks.json`, and/or `zap.json`. It must exist; missing files in it are skipped. |
 | `output_file` | Path to write the aggregated report. Parent directories are created. |
 
-Exit codes match `warden`: `1` if any Critical or High finding is present, or
-if a report is more JSON than Python can parse, or a report cannot be looked up,
-or `output_file` cannot be written (it is a directory, say), each printed as
-`warden-aggregate: error: ...` on stderr with nothing written, otherwise `0`,
-and `2` for invalid arguments, including a `report_dir` that is not an existing
-directory or cannot be looked up, and either path being a symbolic link loop
-(nothing is written).
+| Exit | Result |
+| --- | --- |
+| `0` | Warden wrote an aggregate with no Critical or High findings. Missing reports are skipped. |
+| `1` | A Critical or High finding fails the gate after the aggregate is written. An input over the byte or parser limits, a nonregular report, a failed lookup or a write failure also returns `1` with an error on stderr. In that case do not use the output. |
+| `2` | Invalid arguments, including an out-of-range byte limit, a missing or inaccessible report directory or a symbolic link loop in an argument. Nothing is written. |
 
 ### Example
 

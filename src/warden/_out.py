@@ -238,12 +238,28 @@ def path_argument(value: str) -> Path:
         raise argparse.ArgumentTypeError(f"cannot resolve {value}: {error.reason}") from None
 
 
+def _report_bytes(value: str) -> int:
+    limit = int(value)
+    if not 1 <= limit <= 1024**3:
+        raise argparse.ArgumentTypeError("expected a byte count from 1 through 1073741824")
+    return limit
+
+
 class ArgumentParser(argparse.ArgumentParser):
     """argparse, with the error line it prints sent through `say_err`.
 
     argparse echoes argv into its own messages (`unrecognized arguments: ...`), and a caller's
     `parser.error` echoes a path, and argparse writes both to stderr itself.
     """
+
+    def add_report_limit(self, default: int) -> None:
+        self.add_argument(
+            "--max-report-bytes",
+            metavar="BYTES",
+            type=_report_bytes,
+            default=default,
+            help=f"Maximum bytes per scanner JSON report (default: {default})",
+        )
 
     @override
     def exit(self, status: int = 0, message: str | None = None) -> NoReturn:

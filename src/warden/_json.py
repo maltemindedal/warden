@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
@@ -7,6 +8,7 @@ from pathlib import Path
 from typing import assert_never, cast
 
 from . import _fs as fs
+from ._models import DEFAULT_REPORT_BYTES
 
 
 @dataclass(slots=True, frozen=True)
@@ -19,8 +21,12 @@ class LoadedJson:
     """Whether the file was there: an absent file and one holding `null` both have no data."""
 
 
-class JsonLimitError(Exception):
-    """A file that is JSON, but more than this Python can parse.
+class ReportInputError(Exception):
+    """Report input that must stop aggregation. Name the report without its parent path."""
+
+
+class JsonLimitError(ReportInputError):
+    """A report over the byte limit or beyond the Python JSON parser limits.
 
     `json.loads` gives up on nesting past the interpreter's recursion limit (around 1,000 levels on
     Python 3.11, around 10,000 from 3.12) and on an integer of more than 4,300 digits. A report it
@@ -75,25 +81,38 @@ def write_json(target: fs.WritableFile, data: object) -> None:
     target.write(json.dumps(data, indent=2, ensure_ascii=False))
 
 
-def load_json(path: str | Path) -> LoadedJson:
+def rewrite_report(path: Path, data: object, *, max_bytes: int) -> bool:
+    """Only replace the original if the complete indented JSON will fit on the next read."""
+    encoder = json.JSONEncoder(indent=2, ensure_ascii=False)
+    buffer = io.StringIO()
+    remaining = max_bytes
+    for part in encoder.iterencode(data):
+        remaining -= len(part.encode("utf-8", errors="backslashreplace"))
+        if remaining < 0:
+            return False
+        buffer.write(part)
+    fs.owned_file(path).write(buffer.getvalue())
+    return True
+
+
+def load_json(path: str | Path, *, max_bytes: int = DEFAULT_REPORT_BYTES) -> LoadedJson:
     """A file that is absent is not an error; one that is present but unreadable is.
 
-    One that is valid JSON but more than this Python can parse raises `JsonLimitError`, and one
-    that cannot be looked up raises `fs.ProjectIOError`: either may hold findings, so the audit
-    fails rather than pass without them.
+    Reports over the byte or parser limits raise `JsonLimitError`. Nonregular inputs raise
+    `ReportInputError` and failed lookups raise `fs.ProjectIOError`.
     """
     file_path = Path(path)
-    # A report is read through a symlink, as the scanner wrote it, and whole: the directory is
-    # Warden's own, and refusing a link or cutting the file at a cap could only drop findings.
-    # A file the project supplies is read with `REGULAR_NO_LINK` and a `max_bytes` instead.
-    owned = fs.Accept.USER_GIVEN_OR_WARDEN_OWNED
-    match fs.read_text(file_path, accept=owned, max_bytes=None, encoding="utf-8"):
+    match fs.read_text(
+        file_path, accept=fs.Accept.REGULAR_NO_LINK, max_bytes=max_bytes, encoding="utf-8"
+    ):
         case fs.Absent():
             return LoadedJson()
         case fs.Unlocatable(reason):
             raise fs.ProjectIOError(file_path, reason)
         case fs.NotRegular(kind):
-            return LoadedJson(error=f"it is {kind}", found=True)
+            raise ReportInputError(f"{file_path.name} must be a regular report, found {kind}")
+        case fs.Unreadable(reason, over_limit=True):
+            raise JsonLimitError(f"{file_path.name} is {reason}")
         case fs.Unreadable(reason):
             # The caller names the report file, and `reason` never repeats its path, which the
             # project controls.

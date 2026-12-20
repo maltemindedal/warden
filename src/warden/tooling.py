@@ -10,8 +10,8 @@ from typing import Protocol, assert_never, cast
 
 from . import _fs as fs
 from . import _out as out
-from ._json import JsonLimitError, as_mapping, get_string, load_json, write_json
-from ._models import CommandResult
+from ._json import ReportInputError, as_mapping, get_string, load_json, rewrite_report
+from ._models import DEFAULT_REPORT_BYTES, CommandResult
 from ._scanners import SCANNERS, Scanner, ScanRequest
 
 
@@ -239,18 +239,18 @@ def _nested_deeper_than(data: object, limit: int) -> bool:
 
 
 def _tidy_report(
-    path: Path, *, path_key: str | None = None, exclude_dirs: Sequence[str] = ()
+    path: Path, *, path_key: str | None = None, exclude_dirs: Sequence[str] = (), max_bytes: int
 ) -> str | None:
     """Pretty-print the report a scanner left, without the findings under `exclude_dirs`.
 
     One that is absent or not JSON is left alone. So is one that is too deep to rewrite or more
     than Python can parse, and for those what comes back says so. Either way the report keeps
     every finding, those under `exclude_dirs` too: dropping one is never the safe way to be wrong.
-    The aggregator then fails the audit on one that Python cannot parse.
+    Aggregation fails on oversized, nonregular and unparseably complex reports.
     """
     try:
-        loaded = load_json(path)
-    except JsonLimitError as error:
+        loaded = load_json(path, max_bytes=max_bytes)
+    except (ReportInputError, fs.ProjectIOError) as error:
         return f"{error}: left as the scanner wrote it."
     if not loaded.found or loaded.error is not None:
         return None
@@ -260,7 +260,10 @@ def _tidy_report(
     raw_data = loaded.data
     if path_key is not None:
         raw_data = _without_excluded(raw_data, path_key, exclude_dirs)
-    write_json(fs.as_given(path), raw_data)
+    if not rewrite_report(path, raw_data, max_bytes=max_bytes):
+        return (
+            f"Indenting {path.name} would exceed {max_bytes} bytes: left as the scanner wrote it."
+        )
     return None
 
 
@@ -289,10 +292,11 @@ def run_scanner(
     runner: CommandRunner,
     *,
     timeout: float | None = None,
+    max_report_bytes: int = DEFAULT_REPORT_BYTES,
 ) -> ToolRunResult:
     """Build this scanner's command line, run it, and tidy the report it left."""
     command = scanner.build_command(request)
-    report = fs.as_given(request.report_path)
+    report = fs.owned_file(request.report_path)
     result = runner(
         command.args,
         cwd=command.cwd,
@@ -307,7 +311,10 @@ def run_scanner(
             # Best effort: the container may be gone already, and only the attempt matters.
             runner(command.on_timeout, cwd=command.cwd, stderr_to_devnull=True, timeout=30)
     report_warning = _tidy_report(
-        request.report_path, path_key=scanner.path_key, exclude_dirs=request.exclude_dirs
+        request.report_path,
+        path_key=scanner.path_key,
+        exclude_dirs=request.exclude_dirs,
+        max_bytes=max_report_bytes,
     )
     return ToolRunResult(
         scanner=scanner,
