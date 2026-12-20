@@ -66,7 +66,10 @@ STRICT: Trivy, Gitleaks did not produce a usable report, so the scan is incomple
 AUDIT INCOMPLETE!
 ```
 
-Four causes:
+Common causes:
+
+- **`... reported errors or malformed records.`** Check the raw report
+  privately. Semgrep can write JSON even when its rules failed to load.
 
 - **`... was not found on PATH.`** The binary is missing. Re-run the installer,
   or use the [Docker image](running-with-docker.md), which bundles all three
@@ -86,7 +89,8 @@ Fix the cause, or pass `--no-strict` to let the scan pass with only the warning,
 for example on a laptop without Trivy or Gitleaks (see the
 [CLI reference](../reference/cli.md#behaviour)). With `--no-strict` a scan can print
 `PASS` while a scanner never ran. To confirm which tools actually contributed,
-check `tools_run`:
+check `coverage.outcomes` with `--report-version 2`. For older reports
+`tools_run` only tells you which files passed the outer JSON shape check:
 
 ```bash
 python -c "import json;print(json.load(open('security_audit.json'))['summary']['tools_run'])"

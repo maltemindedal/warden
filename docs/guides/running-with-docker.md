@@ -137,7 +137,10 @@ docker run --rm \
     warden:local --url "http://host.docker.internal:3000"
 ```
 
-The GitHub Action sets `GITHUB_WORKSPACE` for you. Passing it also stops the project's
+The GitHub Action sets `GITHUB_WORKSPACE` for you and supplies the isolated
+`WARDEN_HOST_REPORT_DIR` when DAST is authorized. With `--output-dir` in
+your own container, use `WARDEN_HOST_REPORT_DIR` for the corresponding
+host-side `.security_reports/` directory. Setting `GITHUB_WORKSPACE` also stops the project's
 own `.warden.yaml` from supplying the `target_url` (`--url` still works), so prefer
 `WARDEN_HOST_WORKSPACE` if you want that file's target used. See
 [Configuration](../reference/configuration.md#environment-variables) for

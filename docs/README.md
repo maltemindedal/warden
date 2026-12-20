@@ -39,6 +39,7 @@ Background and rationale.
 | Document | Covers |
 | --- | --- |
 | [Architecture overview](architecture/overview.md) | How the pieces fit together, the data flow through a scan, and the trade-offs behind non-obvious choices. |
+| [Scan integrity decision](architecture/scan-integrity.md) | Execution evidence, compatibility and the limits of the CI trust boundary |
 
 ## Contributing
 

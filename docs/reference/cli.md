@@ -19,6 +19,8 @@ exits non-zero if any Critical or High finding is present.
 ```
 usage: warden [-h] [-u URL] [--project-root PROJECT_ROOT] [--config CONFIG]
               [--strict] [--no-strict] [--timeout SECONDS]
+              [--report-version {1,2}] [--output-dir OUTPUT_DIR]
+              [--dast {auto,disabled,required}]
 ```
 
 ### Options
@@ -26,10 +28,13 @@ usage: warden [-h] [-u URL] [--project-root PROJECT_ROOT] [--config CONFIG]
 | Flag | Default | Effect |
 | --- | --- | --- |
 | `-u`, `--url`, `-Url`, `--Url` | `""` | DAST target URL. Enables the ZAP stage. Overrides `target_url` from the config file. A `target_url` in the project's own `.warden.yaml` is not used at all when `GITHUB_WORKSPACE` is set; one in a file given with `--config` still is. |
-| `--project-root` | `.` | Directory to scan. Must be an existing directory. Resolved to an absolute path; the report is written here. |
+| `--project-root` | `.` | Directory to scan. Must be an existing directory. Reports are written here by default. |
 | `--config` | `<project-root>/.warden.yaml` | Path to an alternate config file. Read through a symbolic link, which the default path is not, and like it at most 64 KiB: see [Configuration](configuration.md#the-config-file-format-is-a-yaml-subset). |
 | `--strict` | on | Accepted so that older invocations keep working. Strict is the default: the run fails (exit `3`) when a scanner that ran left no usable report, when no scanner ran, or when a config file was there and was not read. See [Behaviour](#behaviour). |
 | `--no-strict` | off | Turn strict off: a scanner that left no usable report is only a warning, and the run can print `PASS`. When both flags are given, the last one wins. |
+| `--report-version` | `1` | Select `2` to include [execution and coverage evidence](report-format.md#coverage). |
+| `--output-dir` | unset | Create a fresh directory outside the project. Its parent must exist. Write the aggregate and `.security_reports/` there and leave the project's ignore file untouched. Reuse fails with exit 1. |
+| `--dast` | `auto` | `auto` honors the resolved target. `disabled` refuses it. `required` counts a missing or disabled target as incomplete. Conflicts follow the strict policy. |
 | `--timeout` | none | Stop any single scanner that runs longer than this many seconds (a number greater than 0 and at most 4294967). See [Behaviour](#behaviour). |
 | `-h`, `--help` | Not applicable | Print usage and exit. |
 
@@ -51,10 +56,10 @@ PowerShell habits and POSIX shells. All four spellings set the same value.
 - A URL host of `localhost` or `127.0.0.1` is rewritten to
   `host.docker.internal` before ZAP runs, so the ZAP container can reach an app
   on the host. Only the host is rewritten, not the same text in the path or query.
-- The report directory `.security_reports/` is created inside the project root
+- Without `--output-dir` the report directory `.security_reports/` is created inside the project root
   if absent, and `.security_reports/` is appended to the project's `.gitignore`
   if that file exists and does not already list it. A `.gitignore` that cannot be
-  read or written, or that is not text, is skipped with a warning and the audit
+  read or written, is larger than 1 MiB, or is not text, is skipped with a warning and the audit
   carries on; add the entry yourself, since the raw reports can hold sensitive data.
 - Warden never writes through a symlink at a path it owns, because the project
   it scans is not trusted. A symlink named `.security_reports` is replaced by a
@@ -64,17 +69,14 @@ PowerShell habits and POSIX shells. All four spellings set the same value.
   either: the defaults are used, with a warning, and strict mode, the default,
   fails the run (next item).
 - **A broken scan fails instead of passing, unless you pass `--no-strict`.** By
-  default a scanner that was started (or a DAST URL that was refused) and did not
-  leave a report of the right shape (a JSON object for Trivy, Semgrep and ZAP, an
-  array for Gitleaks) is named after the summary as
+  default a scanner needs both an accepted exit status and a usable report.
+  A refused or missing required target also counts against the scan. The message is
   `STRICT: <tools> did not produce a usable report, so the scan is incomplete; to accept an incomplete scan, pass --no-strict.`,
   and the run exits `3`. The summary's last line then reads
   `INCOMPLETE: No High/Critical issues found in the reports that were read. See <report>`
   in place of `PASS: ...`: a run that exits `3` never prints `PASS`. A missing scanner counts: on a machine without Trivy or
   Gitleaks on `PATH`, `warden` exits `3` until you install them, run the Docker image,
-  or pass `--no-strict`. The exit status of the scanner is not what counts, because ZAP
-  exits non-zero when it has alerts and still writes its report; a clean scan is
-  still a report. A run in which every scanner is disabled or skipped fails the same
+  or pass `--no-strict`. A run in which every scanner is disabled or skipped fails the same
   way (`STRICT: no scanner ran, ...`). So does a run whose config file was there and
   was not read: a project `.warden.yaml` that is a symbolic link or not a regular
   file, a config over 64 KiB or that cannot be read, or a `--config` path that does
@@ -82,10 +84,9 @@ PowerShell habits and POSIX shells. All four spellings set the same value.
   scan, and the run would otherwise pass without the scan the file asks for:
   `STRICT: .warden.yaml was not read, so what it asks for (a DAST target_url, say) was not scanned and the scan is incomplete; to accept an incomplete scan, pass --no-strict.`
   A project with no `.warden.yaml` is not affected. Findings win: a Critical or High finding is still
-  exit `1`, and the `STRICT:` line is printed as well. The check reads its answer
-  from `tools_run` in the report (see [Report format](report-format.md#summary)): it
-  names each scanner that was started and is missing from it. Scanners you turned
-  off in `.warden.yaml` are not held against the run. With `--no-strict`, a missing,
+  exit `1`, and the `STRICT:` line is printed as well. See the [coverage fields](report-format.md#coverage)
+  for each attempt's status and report checks. Scanners you turned
+  off in `.warden.yaml` are out of scope unless DAST is required. With `--no-strict`, a missing,
   crashed or unparsable scanner is only a warning and the run can print `PASS`. The
   opt-out is a flag and not a config key on purpose: an older Warden, where strict
   was opt-in, rejects `--no-strict` with exit `2`, where it would ignore an unknown
@@ -127,9 +128,10 @@ PowerShell habits and POSIX shells. All four spellings set the same value.
 | `0` | No Critical or High findings. Printed as `PASS`. |
 | `1` | At least one Critical or High finding, printed as `FAIL`; or a path Warden owns cannot be used (`.security_reports` is a regular file, a report in it is a directory, `security_audit.json` is a directory); or a report is more JSON than Python can parse (nested past about 1,000 levels on Python 3.11 or 10,000 from 3.12, or holding an integer of more than 4,300 digits), which may hold findings, reported once every scanner has run. Both of the last two are printed as `warden: error: ...` on stderr, and neither writes `security_audit.json`. Any other path Warden cannot look up, write or delete ends the run the same way, as `warden: error: <path>: <reason>`. |
 | `2` | Invalid arguments, including a `--project-root` that is not an existing directory or that cannot be looked up (`warden: error: --project-root <path> cannot be looked up: <reason>`), and a `--project-root` or `--config` that cannot be resolved because it is a symbolic link loop (`warden: error: argument --config: cannot resolve <path>: symbolic link loop`). Nothing is scanned or written. |
-| `3` | No finding failed the build, but a scanner that ran left no usable report, no scanner ran, or a config file was there and was not read. Printed as `INCOMPLETE` in the summary, then a `STRICT:` line and `AUDIT INCOMPLETE!`. Never with `--no-strict`. The report is still written. |
+| `3` | No finding failed the build, but execution or report validation failed, a target was refused or required and absent, no scanner ran, or a config file could not be read. Printed as `INCOMPLETE` in the summary, then a `STRICT:` line and `AUDIT INCOMPLETE!`. Never with `--no-strict`. The report is still written. |
 
-Medium, Low, Info, and Unknown findings never affect the exit code. The
+Medium, Low, Info and explicit Unknown findings never trigger a finding failure.
+Missing or unrecognized severity values instead make coverage incomplete. The
 threshold is fixed at Critical and High and is not currently configurable from
 the CLI or the config file.
 
@@ -149,10 +151,11 @@ success and anything else as a warning:
 | Trivy | `0` | |
 | Semgrep | `0`, `1` | Semgrep exits `1` when it has findings, which is not an error. |
 | Gitleaks | `0` | Invoked with `--exit-code 0` so leaks do not fail the process. |
-| ZAP | `0` | Invoked with `-I` so informational alerts do not fail the process. |
+| ZAP | `0`, `1`, `2` | Alert and warning exits can carry valid results. `3` is an operational failure. |
 
-A tool whose report file exists is also treated as having succeeded, regardless
-of exit code.
+An unexpected status makes coverage incomplete even when the report parses.
+Warden retains readable findings from failed scans. A timeout still discards
+the interrupted file. The report checks are listed in [Report format](report-format.md#coverage).
 
 ---
 

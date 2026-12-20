@@ -10,7 +10,16 @@ from typing import Final, LiteralString
 
 from . import _fs as fs
 from ._models import Finding
-from ._parsers import parse_gitleaks, parse_semgrep, parse_trivy, parse_zap
+from ._parsers import (
+    parse_gitleaks,
+    parse_semgrep,
+    parse_trivy,
+    parse_zap,
+    valid_gitleaks,
+    valid_semgrep,
+    valid_trivy,
+    valid_zap,
+)
 
 ZAP_IMAGE: Final[str] = "ghcr.io/zaproxy/zaproxy:stable"
 ZAP_HTML_REPORT: Final[str] = "zap.html"
@@ -137,7 +146,7 @@ def _build_trivy_command(request: ScanRequest) -> Command:
 
 def _build_semgrep_command(request: ScanRequest) -> Command:
     args = [
-        "semgrep",
+        fs.dependency_command("semgrep"),
         "scan",
         "--config=auto",
         "--json",
@@ -212,6 +221,7 @@ class Scanner:
     category: str
     summary_order: int
     parser: ReportParser
+    valid_report: Callable[[object], bool]
     build_command: CommandBuilder
     accepted_returncodes: frozenset[int]
     requires_url: bool = False
@@ -254,6 +264,7 @@ TRIVY: Final[Scanner] = Scanner(
     category="Deps",
     summary_order=2,
     parser=parse_trivy,
+    valid_report=valid_trivy,
     build_command=_build_trivy_command,
     accepted_returncodes=frozenset({0}),
 )
@@ -263,6 +274,7 @@ SEMGREP: Final[Scanner] = Scanner(
     category="Code",
     summary_order=1,
     parser=parse_semgrep,
+    valid_report=valid_semgrep,
     build_command=_build_semgrep_command,
     accepted_returncodes=frozenset({0, 1}),
 )
@@ -272,6 +284,7 @@ GITLEAKS: Final[Scanner] = Scanner(
     category="Secrets",
     summary_order=0,
     parser=parse_gitleaks,
+    valid_report=valid_gitleaks,
     build_command=_build_gitleaks_command,
     accepted_returncodes=frozenset({0}),
     path_key="File",
@@ -283,8 +296,9 @@ ZAP: Final[Scanner] = Scanner(
     category="ZAP",
     summary_order=3,
     parser=parse_zap,
+    valid_report=valid_zap,
     build_command=_build_zap_command,
-    accepted_returncodes=frozenset({0}),
+    accepted_returncodes=frozenset({0, 1, 2}),  # alerts and warnings, unlike operational exit 3
     requires_url=True,
     extra_artifacts=(ZAP_HTML_REPORT,),
 )

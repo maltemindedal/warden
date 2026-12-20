@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Final
+from typing import Final, cast
 
 from ._json import as_mapping, get_int, get_string, iter_mappings
 from ._models import Finding, Severity
@@ -37,7 +37,9 @@ ZAP_RISK_MAP: Final[dict[str, Severity]] = {
 
 
 def normalize_severity(value: object) -> Severity:
-    normalized = str(value).strip().upper()
+    if not isinstance(value, str):
+        return "UNKNOWN"
+    normalized = value.strip().upper()
     if not normalized:
         return "UNKNOWN"
     return SEVERITY_ALIASES.get(normalized, "UNKNOWN")
@@ -64,6 +66,67 @@ def _build_trivy_finding(vulnerability: Mapping[str, object], target: str, tool:
         file=target,
         description=f"{package_name} {installed_version}: {_trivy_title(vulnerability)}",
         fix=get_string(vulnerability, "FixedVersion") or "No fix available",
+    )
+
+
+def _records(value: object) -> bool:
+    return isinstance(value, list) and all(
+        isinstance(item, dict) for item in cast(list[object], value)
+    )
+
+
+def _known_severity(value: object) -> bool:
+    # Explicit UNKNOWN is meaningful. A missing field or new vocabulary may hide a blocker.
+    return isinstance(value, str) and value.strip().upper() in SEVERITY_ALIASES
+
+
+def valid_trivy(report: object) -> bool:
+    """Trivy omits empty Results and Vulnerabilities lists."""
+    root = as_mapping(report)
+    return (
+        root is not None
+        and _records(root.get("Results", []))
+        and all(
+            _records(result.get("Vulnerabilities", []))
+            and all(
+                _known_severity(item.get("Severity"))
+                for item in iter_mappings(result.get("Vulnerabilities"))
+            )
+            for result in iter_mappings(root.get("Results"))
+        )
+    )
+
+
+def valid_semgrep(report: object) -> bool:
+    """A rule configuration failure can leave empty results and error diagnostics."""
+    root = as_mapping(report)
+    if root is None or not _records(root.get("results")):
+        return False
+    for item in iter_mappings(root.get("results")):
+        extra = as_mapping(item.get("extra"))
+        if extra is None or not _known_severity(extra.get("severity")):
+            return False
+    errors = root.get("errors", [])
+    return _records(errors) and all(
+        (get_string(error, "level") or "").lower() in {"warning", "warn", "info"}
+        for error in iter_mappings(errors)
+    )
+
+
+def valid_gitleaks(report: object) -> bool:
+    return _records(report)
+
+
+def valid_zap(report: object) -> bool:
+    root = as_mapping(report)
+    return (
+        root is not None
+        and _records(root.get("site"))
+        and all(
+            _records(site.get("alerts"))
+            and all(_riskcode(alert) in ZAP_RISK_MAP for alert in iter_mappings(site.get("alerts")))
+            for site in iter_mappings(root.get("site"))
+        )
     )
 
 
@@ -127,10 +190,15 @@ def _zap_target_url(alert: Mapping[str, object]) -> str:
     return "Unknown"
 
 
+def _riskcode(alert: Mapping[str, object]) -> str:
+    value = alert.get("riskcode")
+    return str(value) if isinstance(value, (int, str)) else ""
+
+
 def _build_zap_finding(alert: Mapping[str, object], tool: str) -> Finding:
     return Finding(
         tool=tool,
-        severity=ZAP_RISK_MAP.get(str(alert.get("riskcode")), "UNKNOWN"),
+        severity=ZAP_RISK_MAP.get(_riskcode(alert), "UNKNOWN"),
         file=_zap_target_url(alert),
         description=get_string(alert, "alert") or "ZAP alert",
         solution=get_string(alert, "solution"),

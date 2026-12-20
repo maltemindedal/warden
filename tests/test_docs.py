@@ -3,6 +3,7 @@ to it. Each failure names the doc file and the text to write there."""
 
 from __future__ import annotations
 
+import ast
 import re
 import tomllib
 import typing
@@ -158,3 +159,23 @@ def test_no_doc_ships_a_todo_marker() -> None:
         if re.search(r"\b(?:TODO|FIXME)\b", line)
     ]
     assert not markers, "Resolve these before the doc ships:\n" + "\n".join(markers)
+
+
+def test_the_scan_integrity_contract_names_live_regression_tests() -> None:
+    """Changing test names must not strand the corresponding agent instructions."""
+    contract = _text(Path("docs/architecture/scan-integrity.md"))
+    rows = re.findall(
+        r"^\| ([A-Z]+-\d+) \| .*? \| `(tests/\w+.py)::(test_\w+)` \|$", contract, re.M
+    )
+    instructions = _text(Path("AGENTS.md"))
+    expected = re.findall(r"^\| ([A-Z]+-\d+)\. ", instructions, re.M)
+    assert rows and sorted(key for key, _, _ in rows) == sorted(expected)
+    assert len(set(expected)) == len(expected)
+    for key, path, name in rows:
+        functions = {
+            node.name: node
+            for node in ast.parse(_text(Path(path))).body
+            if isinstance(node, ast.FunctionDef)
+        }
+        assert name in functions, (key, path, name)
+        assert key in (ast.get_docstring(functions[name]) or ""), name

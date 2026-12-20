@@ -62,11 +62,33 @@ ZAP also writes `zap.html`, which is not read by the aggregator.
 | `total_issues` | integer | Number of entries in `findings`. |
 | `tools_run` | array of strings | Tools whose report file was present, parsable, and of the shape the tool writes: a JSON object for Trivy, Semgrep and ZAP, an array for Gitleaks. |
 
-`tools_run` reflects which usable reports were *found*, not which tools were
-enabled, and names the same tools that `warden --strict` counts as having run. A
-tool that was enabled but crashed before writing its report will be absent. So
-will one whose report is not JSON or not of its shape, and for those the
-aggregator prints a warning naming the file.
+`tools_run` describes top-level JSON shape only. A failed scanner can leave a
+readable report and appear here. Use the process exit for gating.
+
+### Coverage
+
+The default report and `warden-aggregate` keep the original format. With
+`--report-version 2`, `warden` adds `schema_version: 2` and a `coverage` object.
+The Action selects version 2. Aggregating saved reports cannot establish execution.
+
+| Field | Meaning |
+| --- | --- |
+| `complete` | Boolean. At least one scanner ran, all attempts had accepted exits and valid reports, no config went unread and no target was refused or required and missing. |
+| `strict` | Boolean. Whether incomplete coverage can block this run. |
+| `exit_code` | Numeric gate result for the written report. A blocking finding wins even when coverage is incomplete. |
+| `unread_config` | Boolean. A requested or present config could not be read. |
+| `refused_targets` | Scanner labels for rejected or missing required targets. |
+| `outcomes` | Object keyed by attempted scanner label. Each entry has `returncode` (integer or null for a missing status), `accepted` and `valid_report` (booleans). |
+
+Each list checked below must contain objects. Trivy can omit `Results` and
+`Vulnerabilities` when empty. Semgrep must have `results`. If present, `errors`
+must contain only warning or informational diagnostics (`warning`, `warn` or
+`info`, case insensitive). Gitleaks writes an array. ZAP needs `site` and an
+`alerts` list for each site. A missing or unrecognized Trivy or Semgrep
+severity or ZAP risk code makes coverage incomplete. An explicit `UNKNOWN`
+severity remains valid. Findings from readable records still count even
+when a sibling fails validation. These checks do not certify every field,
+the number of files analyzed or the adequacy of the selected rules.
 
 ### `findings`
 
@@ -93,7 +115,8 @@ Present only when the source tool provides them:
 | `solution` | string | ZAP | Remediation advice from the alert. |
 
 Gitleaks findings never include the matched secret. The `snippet` field is
-hardcoded to `REDACTED`, so the report is safe to upload as a CI artifact. The raw
+hardcoded to `REDACTED`. Keep the report private. Paths, scanner messages and ZAP URLs can
+still carry sensitive information. The raw
 `gitleaks.json` is redacted by Gitleaks itself, but it still lists where each
 secret is, so keep it out of version control all the same.
 

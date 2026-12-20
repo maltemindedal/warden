@@ -11,7 +11,7 @@ Windows, locally or in CI. Intel Macs are not supported.
 | --- | --- |
 | [Trivy](https://trivy.dev) | Vulnerable dependencies |
 | [Semgrep](https://semgrep.dev) | Insecure code patterns (SAST) |
-| [Gitleaks](https://github.com/gitleaks/gitleaks) | Committed secrets |
+| [Gitleaks](https://github.com/gitleaks/gitleaks) | Secrets in the working tree (no Git history) |
 | [OWASP ZAP](https://www.zaproxy.org) | Vulnerabilities in a running web app (DAST, optional) |
 
 ## Quick start
@@ -66,8 +66,10 @@ Scan the current directory:
 warden
 ```
 
-A scanner that is missing, crashes or leaves no usable report fails the run with
-exit `3`, even when nothing was found. On a machine without Trivy or Gitleaks, pass
+A missing scanner, unexpected scanner exit or unusable report makes the scan
+incomplete. Warden exits `3` unless a blocking finding already makes it `1`.
+Use `--report-version 2` for machine-readable coverage. Use `--output-dir`
+with a new path outside the project to isolate concurrent scans. On a machine without Trivy or Gitleaks, pass
 `--no-strict` to let the scan pass with a warning:
 
 ```bash

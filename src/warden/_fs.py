@@ -26,7 +26,10 @@ import enum
 import errno
 import io
 import os
+import shutil
 import stat
+import sysconfig
+import tempfile
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -260,7 +263,7 @@ def append_line(path: Path, line: str) -> AppendOutcome:
     bytes are otherwise left alone (git reads them as bytes, in whatever encoding), and the
     newline the last line lacks is added first.
     """
-    outcome = read_bytes(path, accept=Accept.REGULAR_NO_LINK, max_bytes=None)
+    outcome = read_bytes(path, accept=Accept.REGULAR_NO_LINK, max_bytes=1024 * 1024)
     if not isinstance(outcome, Bytes):
         return outcome
     if b"\x00" in outcome.data:
@@ -291,6 +294,15 @@ def _append(path: Path, data: bytes) -> Appended | NotRegular | Unwritable:
     return Appended()
 
 
+def dependency_command(name: str) -> str:
+    """uv tool install puts dependency scripts beside Warden without exporting them."""
+    if shutil.which(name) is not None:
+        return name
+    scripts = Path(sysconfig.get_path("scripts"))
+    candidate = scripts / (f"{name}.exe" if os.name == "nt" else name)
+    return str(candidate) if candidate.is_file() else name
+
+
 def resolved(path: str | Path) -> Path:
     """`Path(path).resolve()`. Raises only `ProjectIOError`.
 
@@ -314,6 +326,12 @@ def is_dir(path: Path) -> bool:
     error."""
     status = _looked_up(path, follow=True)
     return status is not None and stat.S_ISDIR(status.st_mode)
+
+
+def fresh_dir(path: Path) -> None:
+    """Reserve this attempt's output exclusively, even when two callers start together."""
+    with _contained(path):
+        path.mkdir(mode=0o700)
 
 
 def owned_dir(path: Path) -> Path:
@@ -365,7 +383,20 @@ class WritableFile:
             self.path.parent.mkdir(parents=True, exist_ok=True)
         self.make_way()
         with _contained(self.path):
-            self.path.write_text(text, encoding="utf-8", errors="backslashreplace")
+            if self._on_link is _OnLink.FOLLOW:
+                self.path.write_text(text, encoding="utf-8", errors="backslashreplace")
+                return
+            # A reader sees either the prior document or a complete new one. Replacing
+            # the directory entry also avoids truncating another name for the same file.
+            handle = tempfile.NamedTemporaryFile(dir=self.path.parent, delete=False)
+            temporary = Path(handle.name)
+            try:
+                with handle:
+                    handle.write(text.encode("utf-8", errors="backslashreplace"))
+                temporary.replace(self.path)
+            except OSError:
+                temporary.unlink(missing_ok=True)
+                raise
 
     def remove(self) -> None:
         """Delete the name if it is there. A symlink is unlinked, never followed."""

@@ -102,7 +102,9 @@ step and the bundled action passes it into the image, so under the action a
 `target_url` in the project's own `.warden.yaml` is not used: that file can be
 changed by whoever opens a pull request, and the URL starts an *active* scan.
 Warden prints a warning (unless `tools.zap` is `false`); pass `--url` (or the
-action's `url` input) to scan. A file given with `--config` is not affected. Where
+action's `url` input) to scan. A file given with `--config` is not affected by this resolution rule.
+The Action separately requires `config-dast: true` before a config target
+can start a scan. The CLI's `--dast disabled` also refuses a resolved target. Where
 `GITHUB_WORKSPACE` is not passed through, which includes any other CI system, the
 project's `target_url` is used: see
 [Other CI systems](../guides/ci-github-actions.md#other-ci-systems).

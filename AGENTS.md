@@ -47,6 +47,7 @@ Code:
 
 Tests:
 
+- Use `test_a_failed_scanner_keeps_blocking_findings_and_incomplete_coverage` as the reference for a gate change. Script only the affected tool with `RecordingRunner(returncodes=...)` keyed by report filename. Keep clean controls for its peers. Check coverage independently of exit status.
 - Inject command execution through `cli.main(argv, runner=RecordingRunner(...))` from `tests/fakes.py` instead of patching `subprocess` or module internals; the suite has no `unittest.mock`. Use `symlink_or_skip` and `skip_unless_executable` from the same file for platform gaps.
 - Name each test as a full sentence, give it a docstring saying which regression it guards or why, and work in `tmp_path`.
 - Mutation-check a regression test: revert the fix, confirm the test fails, and say so in the PR.
@@ -74,7 +75,10 @@ When a reviewer corrects an agent, fix the mistake and add its rule here. A rule
 | A config note's format is a literal, with file text as arguments | ty (`LiteralString`) |
 | Scanner facts live only in `SCANNERS` | `tests/test_scanners.py` |
 | A flag Warden builds exists in the pinned tool | `tests/test_scanner_flags.py`, run against the image's binaries in CI's `scan` job |
-| A scanner that leaves no usable report fails the run | strict by default; CI's `scan` job runs it on this repo |
+| COV-001. A required scanner needs an accepted status and a valid report. `tools_run` alone cannot prove coverage | `tests/test_cli.py`, `tests/test_verify.py` |
+| GATE-001. Keep blocking findings from failed scans. Exit 1 takes precedence over incomplete coverage | `tests/test_cli.py` |
+| IO-001. The Action reads a read-only checkout and publishes only a fresh aggregate from private output | `tests/test_action.py`, `tests/test_cli.py` |
+| AUTH-001. Static Action runs have no daemon socket. A policy conflict makes coverage incomplete | `tests/test_action.py`, `tests/test_cli.py` |
 | Reference docs match the code | `tests/test_docs.py` |
 | The uv pin matches in the `Dockerfile` and both installers | `tests/test_install.py`; `python3 tools/sync_pins.py` fixes it |
 | `uv.lock` matches `pyproject.toml` | `uv lock --check`, CI's `UV_LOCKED=1` |

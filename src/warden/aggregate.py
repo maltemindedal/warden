@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
@@ -15,7 +15,7 @@ from ._models import (
 )
 from ._parsers import severity_rank
 from ._scanners import SCANNERS, Scanner
-from ._summary import Verdict, judge, print_summary
+from ._summary import judge, print_summary
 
 
 def finding_to_dict(finding: Finding) -> FindingDict:
@@ -62,44 +62,40 @@ def _load_reports(report_dir: Path) -> list[tuple[Scanner, object | None]]:
     return reports
 
 
-def detect_tools_run(reports: Sequence[tuple[Scanner, object | None]]) -> list[str]:
-    """The scanners whose report has the shape their parser reads: those that count as run.
-
-    The exit status is not consulted: ZAP exits non-zero when it has alerts, and a clean Trivy
-    report is an object with no `Results` in it, so only the shape of the file says it ran.
-    `warden --strict` reads its answer from here, so the gate and the report cannot disagree.
-    """
-    return [scanner.label for scanner, raw_report in reports if scanner.reads_report(raw_report)]
+@dataclass(frozen=True, slots=True)
+class Collection:
+    findings: list[Finding]
+    report: AggregateReportDict
+    valid_reports: frozenset[str]
 
 
-def build_report(report_dir: str | Path) -> tuple[list[Finding], AggregateReportDict]:
-    reports = _load_reports(Path(report_dir))
+def collect(report_dir: Path) -> Collection:
+    """Classify the very same data we parse. Even incomplete scans can have findings."""
+    reports = _load_reports(report_dir)
+    tools_run: list[str] = [
+        scanner.label for scanner, data in reports if scanner.reads_report(data)
+    ]
+    valid = frozenset(scanner.label for scanner, data in reports if scanner.valid_report(data))
     findings = [finding for scanner, raw_report in reports for finding in scanner.parse(raw_report)]
     findings.sort(key=lambda finding: severity_rank(finding.severity))
     report: AggregateReportDict = {
         "summary": {
             "total_issues": len(findings),
-            "tools_run": detect_tools_run(reports),
+            "tools_run": tools_run,
         },
         "findings": [finding_to_dict(finding) for finding in findings],
     }
-    return findings, report
+    return Collection(findings, report, valid)
 
 
-def generate_report(
-    *,
-    report_dir: str | Path,
-    output_file: fs.WritableFile,
-) -> tuple[Verdict, list[str]]:
-    """Write the report; return the verdict and the report's `tools_run`.
+def build_report(report_dir: str | Path) -> tuple[list[Finding], AggregateReportDict]:
+    result = collect(Path(report_dir))
+    return result.findings, result.report
 
-    The caller prints the summary, because only `warden` knows whether strict holds the run to
-    be incomplete, and it reads that from the `tools_run` returned here.
-    """
-    findings, report = build_report(report_dir)
+
+def write_report(output_file: fs.WritableFile, report: AggregateReportDict) -> None:
     write_json(output_file, report)
-    out.say(f"Generated {output_file.path} with {len(findings)} issues.")
-    return judge(findings), report["summary"]["tools_run"]
+    out.say(f"Generated {output_file.path} with {len(report['findings'])} issues.")
 
 
 def _parse_args(argv: list[str] | None = None) -> AggregateCliOptions:
@@ -137,9 +133,9 @@ def main(argv: list[str] | None = None) -> int:
     options = _parse_args(argv)
     out.say(f"--- Aggregating Reports from {options.report_dir} ---")
     try:
-        verdict, _ = generate_report(
-            report_dir=options.report_dir, output_file=fs.as_given(options.output_file)
-        )
+        findings, report = build_report(options.report_dir)
+        verdict = judge(findings)
+        write_report(fs.as_given(options.output_file), report)
     except JsonLimitError as error:
         return out.error("warden-aggregate", f"{error}, {FAILS_CLOSED}")
     print_summary(verdict=verdict, output_file=options.output_file)

@@ -17,12 +17,10 @@ Warden exits `1` when any Critical or High finding is present. Medium and below
 are reported but do not fail the job. See
 [Exit codes](../reference/cli.md#exit-codes).
 
-**By default a scanner that fails to run fails the build.** Warden prints a
-warning, runs the rest, and exits `3` when a scanner that ran left no usable
-report, or nothing ran. Passing `--no-strict` (the action's `strict: false`) turns
-that into a warning only. A green build then means "no High or Critical findings
-*in the reports that were produced*", so check the log or `tools_run` in the
-report if you need certainty that every scanner ran.
+**Keep strict mode enabled for gates.** An unexpected exit, unusable report,
+unread config, target conflict or empty plan blocks a clean verdict with
+exit `3`. Setting `strict: false` permits incomplete scans to pass. Use the
+version 2 report's `coverage` object for execution evidence.
 
 ## The workflow in this repository
 
@@ -32,7 +30,11 @@ manual dispatch. It has two jobs:
 - `quality` runs formatting, linting, type checking, and tests. See
   [Contributing](../../CONTRIBUTING.md).
 - `scan` runs Warden on this repository via the local action after `quality`
-  passes.
+  passes. It uses an empty external config so the checkout cannot change
+  Warden's tool selection, sets a 45-minute job timeout and checks the
+  scanner flags against binaries copied from the exact image ID it ran.
+  The candidate workflow and scanner-native settings are still under review.
+  This self-test alone cannot enforce an independently trusted policy.
 
 To run a DAST scan, trigger the workflow manually from the Actions tab and
 supply the `url` input. On pushes and pull requests that input is empty, so ZAP
@@ -49,8 +51,7 @@ This repository ships a composite action at `action.yml`. Add a step:
 - name: Warden scan
   uses: maltemindedal/warden@main
   with:
-    upload-artifact: true
-    artifact-name: warden-report
+    upload-artifact: false
 ```
 
 > **This repository has no tags or releases.** Pinning to `@v1` will fail
@@ -65,27 +66,35 @@ To enable DAST, add a `url`:
   uses: maltemindedal/warden@main
   with:
     url: http://host.docker.internal:3000
-    upload-artifact: true
+    upload-artifact: false
 ```
 
 Start the target application in an earlier step; the action does not start it
 for you. A `target_url` in the repository's own `.warden.yaml` is **not** used by the
 action (it could come from a pull request, and it starts an active scan): DAST is
-turned on by the `url` input, or by a `target_url` in a file given through the
-[`config` input](#gating-pull-requests), which the workflow's author chooses.
+requested only through an explicit `url` input or `config-dast: true` with
+an external `config`. Both grant the scanner container control of the Docker
+daemon. Reserve them for trusted, isolated jobs and authorized targets.
+
+**Migration.** To retain external-config DAST, explicitly set `config-dast: true`.
+Without that authorization, an enabled target from external config is
+refused and makes coverage incomplete. To retain report uploads, opt in only
+after reviewing artifact access. No files are written back to the checkout.
 
 ### Action inputs
 
 | Input | Default | Effect |
 | --- | --- | --- |
-| `url` | none | DAST target. Omit to skip ZAP. |
+| `url` | none | Authorize and request DAST against this target. |
+| `config-dast` | `"false"` | Set to `"true"` to require the target from an external `config`. Incompatible with `url`. |
 | `config` | none | Path to a `.warden.yaml` **outside the checkout**, used instead of the repository's own. See [Gating pull requests](#gating-pull-requests). |
-| `strict` | `"true"` | Exit `3` when a scanner that ran left no usable report. `false` passes `--no-strict`. Must be `true`, `false` (any case) or empty, which counts as `true`; anything else fails the step, so a misspelling cannot switch the check off. |
-| `upload-artifact` | `"true"` | Whether to upload the reports as a build artifact. |
+| `strict` | `"true"` | Exit `3` when a scanner that ran left no usable report. `false` passes `--no-strict`. Accepts lower-case, title-case or upper-case `true` or `false`, or empty, which counts as `true`; anything else fails the step, so a misspelling cannot switch the check off. |
+| `upload-artifact` | `"false"` | Upload only the current aggregate. It can contain sensitive data. |
 | `artifact-name` | `"warden-report"` | Name of the uploaded artifact. |
 
-The action has no outputs. Consume the result via the step's exit status, or by
-downloading the artifact.
+The `image-id` output identifies the built image on this runner. Consume
+the gate result via the step's exit status. A disabled or missing target
+when DAST was requested counts as incomplete.
 
 ### Gating pull requests
 
@@ -119,9 +128,9 @@ path inside the checkout, symlinks resolved, and one that is not a file):
 It only helps if the workflow that names it is not itself taken from the change: a
 pull request can edit a `pull_request` workflow, including the step that writes the
 trusted file or the `config:` line that uses it, so run the gate from a workflow the
-change cannot alter (a `pull_request_target` or base-branch workflow, a required
-workflow or ruleset) or require review of changes under `.github/`. A `target_url` in a
-trusted file is honored, so it can also start a DAST scan.
+change cannot alter. Use a protected required workflow where available.
+Keep the runner ephemeral and unprivileged. Never check out untrusted PR
+code in a privileged `pull_request_target` job.
 
 It does not cover the scanners' own files or inline suppressions: Warden runs Trivy,
 Semgrep and Gitleaks over the checkout as they find it, so a reviewer of a pull request
@@ -130,25 +139,18 @@ default, so a scanner that the change broke fails the run instead of passing it.
 
 ### What the action does
 
-1. Builds the bundled `Dockerfile` as `warden:action`.
-2. Runs it against `GITHUB_WORKSPACE`, mounted at `/src`, as the runner's own
-   user ID, with the Docker socket mounted for the optional ZAP scan.
-3. Uploads `security_audit.json` as an artifact (`.security_reports/**` is listed
-   too, but see below). The `if: always()` condition preserves the report from a
-   failing scan.
-
-Because step 1 builds the image on every run, expect roughly a minute of build
-time before scanning starts.
-
-The artifact contains `security_audit.json`, in which Gitleaks findings are
-redacted. The action also lists `.security_reports/**`, but that directory starts
-with a dot and `actions/upload-artifact` skips hidden files unless it is given
-`include-hidden-files: true`, so the raw scanner reports are not uploaded. The action
-deliberately does not set that input: it would publish every raw report on every
-consumer's next run. They
-stay on the runner in `.security_reports/`, where `gitleaks.json` shows where each
-secret is but not the secret itself (Gitleaks runs with `--redact`). Keep the
-artifact private anyway: it names every finding.
+1. Builds the bundled image and records its immutable ID for this attempt.
+2. Mounts the checkout read-only at `/src` and a fresh private output root
+   under the runner's temp directory. Static runs get no Docker socket.
+   Authorized active runs receive the socket and host report path.
+3. Runs Warden with `--report-version 2` and `--output-dir`. Only a fresh
+   aggregate from an exit of 0, 1 or 3 is eligible for upload. Exit 1 can
+   also mean an operational error with no report. A successful process
+   without a report fails the step.
+4. If requested, uploads only `security_audit.json` with seven-day retention.
+   The raw reports remain on the runner. Use ephemeral runners and restrict
+   artifact readers. Gitleaks redaction does not sanitize filenames, scanner
+   messages or target URLs.
 
 ## Other CI systems
 

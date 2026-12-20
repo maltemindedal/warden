@@ -40,7 +40,7 @@ def test_cli_uses_cli_url_for_zap(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     # Each report in the shape its scanner writes, so that all four count as run.
-    runner = RecordingRunner(report_text="{}", report_texts={"gitleaks.json": "[]"})
+    runner = RecordingRunner(report_texts={**USABLE_REPORTS, "zap.json": '{"site": []}'})
 
     exit_code = cli.main(
         ["--project-root", str(tmp_path), "--url", "http://from-cli"],
@@ -542,11 +542,10 @@ def test_strict_needs_the_shape_each_scanner_writes(
     assert f"STRICT: {wrong} did not produce a usable report" in capsys.readouterr().out
 
 
-def test_tools_run_names_the_scanners_that_strict_counts_as_run(
+def test_strict_rejects_reports_missing_from_tools_run(
     tmp_path: Path, capsys: CaptureFixture[str]
 ) -> None:
-    """The report and the gate must agree: a scanner `--strict` holds against the run is not one
-    `security_audit.json` says ran. A Trivy `[]` and a Gitleaks `{}` were both listed."""
+    """Neither an array for Trivy nor an object for Gitleaks is readable."""
     runner = RecordingRunner(
         report_texts={**USABLE_REPORTS, "trivy.json": "[]", "gitleaks.json": "{}"}
     )
@@ -602,18 +601,17 @@ def test_a_report_more_than_python_can_parse_fails_the_audit_after_every_scanner
     assert "warden: error: gitleaks.json is more JSON than Python can parse" in captured.err
 
 
-def test_a_report_too_deep_to_rewrite_is_still_read_and_counted(
+def test_a_report_with_non_record_results_is_retained_but_incomplete(
     tmp_path: Path, capsys: CaptureFixture[str]
 ) -> None:
-    """Past 100 levels a report is left as the scanner wrote it, and Python still parses one 200
-    deep on every version: so the run counts it, and says so in the scanner's own stage."""
+    """Readable JSON can still contain no valid result records."""
     semgrep_report = '{"results": [' + "[" * 200 + "]" * 200 + "]}"
     runner = RecordingRunner(report_texts={**USABLE_REPORTS, "semgrep.json": semgrep_report})
 
     exit_code = _strict(tmp_path, runner)
 
     report = json.loads((tmp_path / "security_audit.json").read_text(encoding="utf-8"))
-    assert exit_code == 0
+    assert exit_code == 3
     assert report["summary"]["tools_run"] == ["Trivy", "Semgrep", "Gitleaks"]
     assert (
         "[2/4] Running Semgrep...\n   -> Done.\n"
@@ -622,11 +620,16 @@ def test_a_report_too_deep_to_rewrite_is_still_read_and_counted(
     ) in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("status", [1, 2])
 def test_strict_counts_a_report_whose_scanner_exited_non_zero_because_it_had_alerts(
     tmp_path: Path,
+    status: int,
 ) -> None:
     """ZAP exits 1 or 2 when it has alerts, and still writes its report."""
-    runner = RecordingRunner(returncode=2, report_texts={**USABLE_REPORTS, "zap.json": "{}"})
+    runner = RecordingRunner(
+        returncodes={"zap.json": status},
+        report_texts={**USABLE_REPORTS, "zap.json": (FIXTURE_DIR / "zap.json").read_text()},
+    )
 
     assert _strict(tmp_path, runner, "--url", "http://example.com") == 0
 
@@ -798,3 +801,140 @@ def test_text_the_console_cannot_encode_is_printed_escaped_not_a_traceback(
     assert "Warning: .warden.yaml: line" in output
     assert "\\u65e5\\u672c\\u8a9e" in output
     assert "AUDIT COMPLETE!" in output
+
+
+@pytest.mark.parametrize(
+    "name,status", [("semgrep.json", 7), ("trivy.json", 1), ("gitleaks.json", 2)]
+)
+def test_a_failed_scanner_cannot_pass_strict_with_a_clean_report(
+    tmp_path: Path, capsys: CaptureFixture[str], name: str, status: int
+) -> None:
+    """COV-001. A scanner can write readable output even when execution failed."""
+    runner = RecordingRunner(returncodes={name: status}, report_texts=USABLE_REPORTS)
+    assert _strict(tmp_path, runner) == 3
+    output = capsys.readouterr().out
+    assert f"exited with status {status}" in output
+    assert "PASS:" not in output
+    assert _strict(tmp_path, runner, "--no-strict") == 0
+
+
+@pytest.mark.parametrize(
+    "name,text",
+    [
+        ("semgrep.json", '{"results":[],"errors":[{"level":"error","code":7}]}'),
+        ("semgrep.json", "{}"),
+        ("semgrep.json", '{"results":null}'),
+        ("trivy.json", '{"Results":[{"Vulnerabilities":{}}]}'),
+        ("gitleaks.json", "[null]"),
+        ("trivy.json", '{"Results":[{"Vulnerabilities":[{}]}]}'),
+        ("semgrep.json", '{"results":[{"extra":{"severity":"UNRECOGNIZED"}}]}'),
+    ],
+)
+def test_unusable_records_do_not_count_as_complete_scans(
+    tmp_path: Path, name: str, text: str
+) -> None:
+    """The parser can skip malformed records without noticing an incomplete scan."""
+    runner = RecordingRunner(report_texts={**USABLE_REPORTS, name: text})
+    assert _strict(tmp_path, runner) == 3
+
+
+def test_a_failed_scanner_keeps_blocking_findings_and_incomplete_coverage(tmp_path: Path) -> None:
+    """GATE-001. The report and exit must preserve both independent facts."""
+    runner = RecordingRunner(
+        returncodes={"semgrep.json": 7},
+        report_texts={
+            **USABLE_REPORTS,
+            "semgrep.json": '{"results":[null,{"extra":{"severity":"HIGH"}}]}',
+        },
+    )
+    assert _strict(tmp_path, runner, "--report-version", "2") == 1
+    data = json.loads((tmp_path / "security_audit.json").read_text())
+    assert data["summary"]["total_issues"] == 1
+    assert data["summary"]["tools_run"] == ["Trivy", "Semgrep", "Gitleaks"]
+    assert data["coverage"]["complete"] is False
+    assert data["coverage"]["exit_code"] == 1
+    assert data["coverage"]["outcomes"]["Semgrep"] == {
+        "returncode": 7,
+        "accepted": False,
+        "valid_report": False,
+    }
+
+
+def test_private_output_is_exclusive_and_never_touches_the_source(tmp_path: Path) -> None:
+    """IO-001. A new attempt cannot publish a previous attempt's aggregate."""
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / ".gitignore").write_text("bin/")
+    (source / "security_audit.json").write_text("old")
+    dest = tmp_path / "run"
+    runner = RecordingRunner(report_texts=USABLE_REPORTS)
+    assert _strict(source, runner, "--output-dir", str(dest), "--report-version", "2") == 0
+    assert (source / ".gitignore").read_text() == "bin/"
+    assert (source / "security_audit.json").read_text() == "old"
+    assert not (source / ".security_reports").exists()
+    assert (dest / ".security_reports/semgrep.json").is_file()
+    data = json.loads((dest / "security_audit.json").read_text())
+    assert data["coverage"]["complete"] is True
+    second = RecordingRunner()
+    assert _strict(source, second, "--output-dir", str(dest)) == 1
+    assert not second.commands
+    with pytest.raises(SystemExit) as exc:
+        _strict(source, second, "--output-dir", str(source / "nested"))
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("policy", ["disabled", "required"])
+def test_a_dast_policy_conflict_is_incomplete_without_starting_zap(
+    tmp_path: Path, policy: str
+) -> None:
+    """AUTH-001. Configuration cannot turn a static job active or waive required DAST."""
+    config_path = tmp_path / "external.yaml"
+    config_path.write_text(
+        "target_url: https://example.test\n" if policy == "disabled" else "tools:\n  zap: false\n"
+    )
+    runner = RecordingRunner(report_texts=USABLE_REPORTS)
+    assert _strict(tmp_path, runner, "--config", str(config_path), "--dast", policy) == 3
+    assert len(runner.commands) == 3
+
+
+def test_advisory_pass_does_not_claim_complete_coverage(tmp_path: Path) -> None:
+    """Coverage describes the evidence even when the caller opts out of enforcement."""
+    runner = RecordingRunner(returncodes={"semgrep.json": 7}, report_texts=USABLE_REPORTS)
+    assert _strict(tmp_path, runner, "--no-strict", "--report-version", "2") == 0
+    report = json.loads((tmp_path / "security_audit.json").read_text())
+    assert report["schema_version"] == 2
+    assert report["coverage"]["exit_code"] == 0
+    assert report["coverage"]["complete"] is False
+    assert report["coverage"]["strict"] is False
+
+
+def test_explicit_unknown_and_warning_diagnostics_preserve_complete_coverage(
+    tmp_path: Path,
+) -> None:
+    """A recognized UNKNOWN and an ordinary warning are valid, nonblocking evidence."""
+    runner = RecordingRunner(
+        report_texts={
+            **USABLE_REPORTS,
+            "trivy.json": '{"Results":[{"Vulnerabilities":[{"Severity":"UNKNOWN"}]}]}',
+            "semgrep.json": '{"results":[],"errors":[{"level":"warning"}]}',
+        }
+    )
+    assert _strict(tmp_path, runner) == 0
+    data = json.loads((tmp_path / "security_audit.json").read_text())
+    assert data["findings"][0]["severity"] == "UNKNOWN"
+    assert set(data) == {"summary", "findings"}
+
+
+def test_an_unknown_zap_risk_is_retained_and_marks_the_run_incomplete(tmp_path: Path) -> None:
+    """An unfamiliar risk code may be a new blocking level."""
+    runner = RecordingRunner(
+        report_texts={
+            **USABLE_REPORTS,
+            "zap.json": '{"site":[{"alerts":[{"riskcode":"4"}]}]}',
+        }
+    )
+    policy = tmp_path / "policy.yaml"
+    policy.write_text("target_url: https://example.test\n")
+    assert _strict(tmp_path, runner, "--config", str(policy), "--dast", "required") == 3
+    data = json.loads((tmp_path / "security_audit.json").read_text())
+    assert data["findings"][0]["severity"] == "UNKNOWN"
