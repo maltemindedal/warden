@@ -13,7 +13,7 @@ UV_BIN_DIR="$HOME/.local/bin"
 # What gets downloaded is pinned, and the scanner archives are checked against the SHA-256 of the
 # release. Keep these in step with the Dockerfile, which pins the same versions.
 UV_VERSION="0.14.0"
-TRIVY_VERSION="0.74.0"
+TRIVY_VERSION="0.77.0"
 GITLEAKS_VERSION="8.30.1"
 
 echo -e "${CYAN}Installing Warden...${NC}"
@@ -93,13 +93,13 @@ fi
 case "$(uname -m)" in
 	x86_64|amd64)
 		TRIVY_ARCH="Linux-64bit"
-		TRIVY_SHA256="2ae6fe3ee734b7fdf11335663e18c75ea12dccc76062f09f164a3b0f8be4371a"
+		TRIVY_SHA256="c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
 		GITLEAKS_ARCH="linux_x64"
 		GITLEAKS_SHA256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
 		;;
 	aarch64|arm64)
 		TRIVY_ARCH="Linux-ARM64"
-		TRIVY_SHA256="b94ce1976bbf3c15b514b605ee88be7c6d94a29be2302847ff01cb794d47aad5"
+		TRIVY_SHA256="fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595"
 		GITLEAKS_ARCH="linux_arm64"
 		GITLEAKS_SHA256="e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"
 		;;
