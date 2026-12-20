@@ -109,7 +109,7 @@ When a reviewer corrects an agent, fix the mistake and add its rule here. A rule
 - `install.sh`, `bin/warden` and `bin/warden.sh` stay mode `100755` (lost once, restored in `853f891`).
 - Check both `native` jobs before merging. Windows x64 covers the wrapper help path, synthetic uv archives and local Semgrep scans. Apple Silicon also runs the offline verifier. Report untested paths such as full native installation, Windows process cleanup and active scans.
 - Semgrep 1.189.0, the locked version, serializes `MEDIUM` as well as `ERROR` and `WARNING`. `tests/fixtures/semgrep.json` still shows `WARNING`. `SEVERITY_ALIASES` maps both vocabularies, so keep both.
-- `ruff format` skips `*.md` on purpose. Ruff 0.17.7, the locked version, formats Python code blocks inside Markdown. Edit Markdown by hand.
+- `ruff format` skips `*.md` on purpose. Ruff 0.17.8, the locked version, formats Python code blocks inside Markdown. Edit Markdown by hand.
 - No check is required on `main`, so `gh pr merge` succeeds with red checks: confirm `quality` and `scan` are green first.
 
 ## Docs
