@@ -65,6 +65,8 @@ class Step:
         strict: str = "true",
         config: str = "",
         config_dast: str = "false",
+        scanner_timeout: str = "600",
+        max_report_bytes: str = "",
         status: int = 0,
         write_report: bool = True,
     ) -> subprocess.CompletedProcess[str]:
@@ -83,6 +85,8 @@ class Step:
                 "EXIT_STATUS": str(status),
                 "WRITE_REPORT": "yes" if write_report else "no",
                 "INPUT_STRICT": strict,
+                "SCANNER_TIMEOUT": scanner_timeout,
+                "MAX_REPORT_BYTES": max_report_bytes,
                 "INPUT_CONFIG": config,
             },
             text=True,
@@ -97,7 +101,8 @@ class Step:
         args = self.docker_args()
         flags = args[args.index("sha256:example") + 1 :]
         assert flags[:4] == ["--output-dir", "/output/audit", "--report-version", "2"]
-        return flags[4:]
+        assert flags[4] == "--timeout=600"
+        return flags[5:]
 
 
 @pytest.fixture
@@ -299,3 +304,27 @@ def test_config_dast_requires_caller_authorization_and_an_external_file(step: St
     assert step.warden_args()[-2:] == ["--dast", "required"]
     assert "--group-add" in step.docker_args()
     assert any(arg.startswith("WARDEN_HOST_REPORT_DIR=") for arg in step.docker_args())
+
+
+def test_action_has_a_finite_default_scanner_timeout(step: Step) -> None:
+    """The default must reach the scanner even when the caller provides no inputs."""
+    text = ACTION_YML.read_text(encoding="utf-8")
+    timeout = text[text.index("  scanner-timeout:\n") : text.index("  max-report-bytes:\n")]
+    assert '    default: "600"\n' in timeout
+    assert "SCANNER_TIMEOUT: ${{ inputs.scanner-timeout }}" in text
+    assert "MAX_REPORT_BYTES: ${{ inputs.max-report-bytes }}" in text
+    assert step.run().returncode == 0
+    assert step.warden_args() == ["--dast", "disabled"]
+
+
+@pytest.mark.parametrize("timeout", ["45.5", "0", "", "1 --no-strict"])
+def test_action_passes_limits_as_single_values_for_cli_validation(step: Step, timeout: str) -> None:
+    """A malformed override must never add a second option or omit the timeout."""
+    assert step.run(scanner_timeout=timeout, max_report_bytes="1024").returncode == 0
+    args = step.docker_args()
+    assert args[args.index("sha256:example") + 5 :] == [
+        f"--timeout={timeout}",
+        "--max-report-bytes=1024",
+        "--dast",
+        "disabled",
+    ]

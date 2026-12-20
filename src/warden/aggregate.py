@@ -49,12 +49,20 @@ class Collection:
     valid_reports: frozenset[str]
 
 
-def collect(report_dir: Path, *, max_report_bytes: int = DEFAULT_REPORT_BYTES) -> Collection:
+def collect(
+    report_dir: Path,
+    *,
+    max_report_bytes: int = DEFAULT_REPORT_BYTES,
+    timed_out: frozenset[str] = frozenset(),
+) -> Collection:
     """Parse and validate one report at a time, retaining findings even on incomplete scans."""
     tools_run: list[str] = []
     valid: set[str] = set()
     findings: list[Finding] = []
     for scanner in SCANNERS:
+        # A worker may write again after cleanup. A timed-out attempt has no finished report.
+        if scanner.label in timed_out:
+            continue
         loaded = load_json(report_dir / scanner.report_file, max_bytes=max_report_bytes)
         if loaded.error is not None:
             out.say(f"Warning: Could not parse {scanner.report_file}: {loaded.error}")

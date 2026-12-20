@@ -88,6 +88,8 @@ after reviewing artifact access. No files are written back to the checkout.
 | `url` | none | Authorize and request DAST against this target. |
 | `config-dast` | `"false"` | Set to `"true"` to require the target from an external `config`. Incompatible with `url`. |
 | `config` | none | Path to a `.warden.yaml` **outside the checkout**, validated with `--strict-config` and used instead of the repository's own. See [Gating pull requests](#gating-pull-requests). |
+| `scanner-timeout` | `"600"` | Seconds per scanner. Accepts positive numbers up to 4,294,967, including fractions. Empty or invalid values stop the CLI with exit `2`. |
+| `max-report-bytes` | unset | Optional [raw JSON limit](../reference/report-format.md#input-files) per scanner. Empty uses the CLI default of 64 MiB. |
 | `strict` | `"true"` | Exit `3` when a scanner that ran left no usable report. `false` passes `--no-strict`. Accepts lower-case, title-case or upper-case `true` or `false`, or empty, which counts as `true`; anything else fails the step, so a misspelling cannot switch the check off. |
 | `upload-artifact` | `"false"` | Upload only the current aggregate. It can contain sensitive data. |
 | `artifact-name` | `"warden-report"` | Name of the uploaded artifact. |
@@ -95,6 +97,20 @@ after reviewing artifact access. No files are written back to the checkout.
 The `image-id` output identifies the built image on this runner. Consume
 the gate result via the step's exit status. A disabled or missing target
 when DAST was requested counts as incomplete.
+
+### Scanner deadlines
+
+The Action now limits each scanner to ten minutes by default. Increase
+`scanner-timeout` for jobs that need longer. A timeout makes coverage
+incomplete and normally exits `3`. A blocking finding still exits `1`.
+Version 2 marks the affected scanner with `timed_out: true`, including
+when `strict: false` permits incomplete coverage.
+
+Set a separate job deadline. Three static scans run sequentially, so the
+default allows up to 30 minutes of scanner waits. A fourth, authorized
+scan adds another ten minutes. Allow time for the image build, shutdown,
+report handling and any upload. Cancellation or runner loss can prevent
+cleanup and publication. Treat either as a failed gate.
 
 ### Gating pull requests
 

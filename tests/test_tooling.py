@@ -16,6 +16,7 @@ from pytest import MonkeyPatch
 
 from fakes import RecordingRunner, symlink_or_skip
 from warden import tooling
+from warden._fs import ProjectIOError
 from warden._scanners import (
     GITLEAKS,
     SCANNERS,
@@ -914,3 +915,30 @@ def test_semgrep_is_available_in_the_tool_environment_without_activation(
     assert executable.is_absolute()
     assert executable.stem == "semgrep"
     assert executable.is_file()
+
+
+def test_timeout_cleanup_runs_even_if_the_partial_report_cannot_be_removed(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """A failing unlink must not prevent the bounded container cleanup attempt."""
+    _forget_host_path_variables(monkeypatch)
+    (tmp_path / ZAP.report_file).mkdir()
+    runner = RecordingRunner(returncode=None, timed_out=True)
+    with pytest.raises(ProjectIOError):
+        _run(ZAP, tmp_path, runner, url="https://example.test", timeout=1)
+    started, cleanup = runner.commands
+    assert cleanup.args == ["docker", "kill", started.args[started.args.index("--name") + 1]]
+    assert cleanup.timeout == 30
+
+
+def test_a_timed_out_container_leaves_no_html_and_warns_on_unconfirmed_cleanup(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """Stopping the local client alone cannot confirm the sibling container stopped."""
+    _forget_host_path_variables(monkeypatch)
+    (tmp_path / ZAP_HTML_REPORT).write_text("unfinished")
+    runner = RecordingRunner(returncode=None, timed_out=True)
+    result = _run(ZAP, tmp_path, runner, url="https://example.test", timeout=1)
+    assert not (tmp_path / ZAP_HTML_REPORT).exists()
+    assert result.report_warning is not None
+    assert "could not confirm" in result.report_warning

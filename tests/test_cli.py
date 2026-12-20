@@ -12,8 +12,9 @@ from pathlib import Path
 
 import pytest
 from pytest import CaptureFixture
+from typing_extensions import override
 
-from fakes import RecordingRunner, symlink_or_skip
+from fakes import RecordedCommand, RecordingRunner, symlink_or_skip
 from warden import aggregate, cli, config
 from warden._scanners import SCANNERS
 
@@ -1120,3 +1121,69 @@ def test_a_rewrite_over_budget_keeps_findings_under_excluded_directories(
     assert (tmp_path / ".security_reports/gitleaks.json").read_text() == text
     report = json.loads((tmp_path / "security_audit.json").read_text())
     assert {finding["file"] for finding in report["findings"]} == {"vendor/a", "b"}
+
+
+@pytest.mark.parametrize(("extra", "status"), [([], 3), (["--no-strict"], 0)])
+def test_a_timeout_is_identifiable_in_coverage_even_in_advisory_mode(
+    tmp_path: Path, extra: list[str], status: int
+) -> None:
+    """LIVE-001. A timeout and a missing executable used to give identical evidence."""
+    options = ["--report-version", "2", "--timeout=0.5", *extra]
+    missing = RecordingRunner(returncode=None)
+    assert _strict(tmp_path, missing, *options) == status
+    report = tmp_path / "security_audit.json"
+    absent = json.loads(report.read_text())["coverage"]["outcomes"]["Trivy"]
+    assert absent == {"returncode": None, "accepted": False, "valid_report": False}
+
+    stopped = RecordingRunner(returncode=None, timed_out=True, report_texts=USABLE_REPORTS)
+    assert _strict(tmp_path, stopped, *options) == status
+    data = json.loads(report.read_text())
+    assert data["coverage"]["complete"] is False
+    assert data["coverage"]["exit_code"] == status
+    assert data["coverage"]["outcomes"] == {
+        name: {**absent, "timed_out": True} for name in ("Trivy", "Semgrep", "Gitleaks")
+    }
+    assert data["summary"]["tools_run"] == []
+    assert [cmd.timeout for cmd in stopped.commands] == [0.5] * 3
+
+
+def test_a_late_report_from_a_timed_out_scanner_cannot_reenter_the_audit(tmp_path: Path) -> None:
+    """A surviving worker can finish a stale report after the timeout cleanup."""
+
+    class LateWriter(RecordingRunner):
+        @staticmethod
+        @override
+        def _write_report(command: RecordedCommand, text: str) -> None:
+            RecordingRunner._write_report(command, text)
+            if RecordingRunner._report_name(command) == "semgrep.json":
+                (tmp_path / ".security_reports/trivy.json").write_text("{}")
+
+    runner = LateWriter(
+        timed_out_reports=frozenset({"trivy.json"}),
+        report_texts=USABLE_REPORTS,
+    )
+    assert _strict(tmp_path, runner, "--report-version", "2", "--timeout=1") == 3
+    data = json.loads((tmp_path / "security_audit.json").read_text())
+    assert data["summary"]["tools_run"] == ["Semgrep", "Gitleaks"]
+    assert data["coverage"]["outcomes"]["Trivy"] == {
+        "returncode": None,
+        "accepted": False,
+        "valid_report": False,
+        "timed_out": True,
+    }
+
+
+def test_a_timeout_cannot_hide_a_blocking_finding_from_another_scanner(tmp_path: Path) -> None:
+    """The blocking result takes precedence over incomplete coverage."""
+    runner = RecordingRunner(
+        timed_out_reports=frozenset({"trivy.json"}),
+        report_texts={
+            **USABLE_REPORTS,
+            "semgrep.json": '{"results":[{"extra":{"severity":"HIGH"}}]}',
+        },
+    )
+    assert _strict(tmp_path, runner, "--report-version", "2", "--timeout=1") == 1
+    data = json.loads((tmp_path / "security_audit.json").read_text())
+    assert data["coverage"]["outcomes"]["Trivy"]["timed_out"] is True
+    assert data["coverage"]["complete"] is False
+    assert data["summary"]["total_issues"] == 1

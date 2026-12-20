@@ -11,6 +11,12 @@ inputs:
   config-dast:
     description: "Require active scanning of the target in the external config input"
     default: "false"
+  scanner-timeout:
+    description: "Positive timeout per scanner in seconds"
+    default: "600"
+  max-report-bytes:
+    description: "Optional raw JSON byte limit per scanner (defaults to the CLI limit)"
+    required: false
   strict:
     description: "Fail (exit 3) when a scanner that ran left no usable report, or none ran. \"false\" passes --no-strict and lets an incomplete scan pass"
     default: "true"
@@ -45,10 +51,14 @@ runs:
         CONFIG_DAST: ${{ inputs.config-dast }}
         INPUT_URL: ${{ inputs.url }}
         INPUT_STRICT: ${{ inputs.strict }}
+        SCANNER_TIMEOUT: ${{ inputs.scanner-timeout }}
+        MAX_REPORT_BYTES: ${{ inputs.max-report-bytes }}
         INPUT_CONFIG: ${{ inputs.config }}
       run: |
         URL="$INPUT_URL"
-        ARGS=()
+        # Bind each value to its option. The CLI validates the numeric ranges.
+        ARGS=("--timeout=$SCANNER_TIMEOUT")
+        if [ -n "$MAX_REPORT_BYTES" ]; then ARGS+=("--max-report-bytes=$MAX_REPORT_BYTES"); fi
         if [ -n "$URL" ]; then ARGS+=(--url "$URL"); fi
         case "$INPUT_STRICT" in
           true | True | TRUE | "") ;;

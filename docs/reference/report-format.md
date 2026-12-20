@@ -38,7 +38,8 @@ ZAP also writes `zap.html`, which is not read by the aggregator.
 reject symlinks, pipes, devices, directories and files larger than
 64 MiB (67,108,864 bytes) each by default. A file exactly at the limit is
 accepted. The CLI flag `--max-report-bytes` sets the limit in bytes from
-1 through 1,073,741,824. The Action uses the default. Measure available
+1 through 1,073,741,824. The Action uses the default unless its
+`max-report-bytes` input is set. Measure available
 memory before raising it. Decoded values, findings, the final aggregate
 and the scanner processes themselves can all consume additional memory.
 
@@ -93,7 +94,13 @@ The Action selects version 2. Aggregating saved reports cannot establish executi
 | `exit_code` | Numeric gate result for the written report. A blocking finding wins even when coverage is incomplete. |
 | `unread_config` | Boolean. A requested or present config could not be read. |
 | `refused_targets` | Scanner labels for rejected or missing required targets. |
-| `outcomes` | Object keyed by attempted scanner label. Each entry has `returncode` (integer or null for a missing status), `accepted` and `valid_report` (booleans). |
+| `outcomes` | Object keyed by attempted scanner label. Each entry has `returncode` (integer or null for a missing status), `accepted` and `valid_report` (booleans). Timed-out attempts also carry `timed_out: true`. |
+
+On timeout, `returncode` is null, `accepted` and `valid_report` are false
+and the scanner is absent from `tools_run`. The live audit ignores late
+writes from that attempt. Older version 2 reports omit `timed_out` even
+for timeouts, so a missing field alone cannot determine the reason for
+a null status. The standalone aggregator has no process history.
 
 Each list checked below must contain objects. Trivy can omit `Results` and
 `Vulnerabilities` when empty. Semgrep must have `results`. If present, `errors`
