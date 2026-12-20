@@ -38,12 +38,13 @@ class ToolRunResult:
     report_written: bool
     warning: str | None = None
     report_warning: str | None = None
-    """Why the report was left as the scanner wrote it, when it was."""
+    """Why the report was left unchanged or why cleanup could not be confirmed."""
+    timed_out: bool = False
 
     @property
     def succeeded(self) -> bool:
         """Whether the scanner exited with a status its record accepts."""
-        return self.returncode in self.scanner.accepted_returncodes
+        return not self.timed_out and self.returncode in self.scanner.accepted_returncodes
 
 
 def _clear_stale_reports(report_dir: Path) -> None:
@@ -305,11 +306,25 @@ def run_scanner(
         timeout=timeout,
     )
     if result.timed_out:
-        # Whatever a stopped scanner left behind is not a finished report.
-        report.remove()
+        # Stop any sibling writer before unlinking, even when unlinking may fail.
+        cleanup_warning = None
         if command.on_timeout is not None:
-            # Best effort: the container may be gone already, and only the attempt matters.
-            runner(command.on_timeout, cwd=command.cwd, stderr_to_devnull=True, timeout=30)
+            cleanup = runner(
+                command.on_timeout, cwd=command.cwd, stderr_to_devnull=True, timeout=30
+            )
+            if cleanup.returncode != 0 or cleanup.timed_out:
+                cleanup_warning = f"could not confirm that the {scanner.label} container stopped."
+        report.remove()
+        for filename in scanner.extra_artifacts:
+            fs.owned_file(request.report_dir / filename).remove()
+        return ToolRunResult(
+            scanner=scanner,
+            returncode=None,
+            report_written=False,
+            timed_out=True,
+            warning=result.warning or f"{scanner.label} timed out.",
+            report_warning=cleanup_warning,
+        )
     report_warning = _tidy_report(
         request.report_path,
         path_key=scanner.path_key,

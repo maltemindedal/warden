@@ -37,6 +37,7 @@ class ScannerOutcome(TypedDict):
     returncode: int | None
     accepted: bool
     valid_report: bool
+    timed_out: NotRequired[Literal[True]]
 
 
 class Coverage(TypedDict):

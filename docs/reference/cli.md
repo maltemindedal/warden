@@ -100,11 +100,15 @@ PowerShell habits and POSIX shells. All four spellings set the same value.
   runs a separate `semgrep-core`) stop with it; on Windows only the scanner process
   itself is stopped. Stopping the `docker run` client does not stop the ZAP container
   (its script is the container's first process and handles no signal), so ZAP's
-  container is named and `docker kill` is run on it. Warden then prints
-  `<tool> timed out after N seconds and was stopped.`, deletes whatever partial report
-  the scanner left, and goes on to the next scanner. Like any scanner that fails to run,
-  that fails the run with exit `3` (only a warning under `--no-strict`); without
-  `--timeout` nothing is limited, and a DAST scan can run for as long as ZAP takes.
+  container is named. Warden attempts `docker kill` with a 30-second timeout
+  and warns when it cannot confirm the container stopped. It then removes
+  partial JSON and any registered extra artifacts, including ZAP HTML.
+  Removal failure stops the audit with exit `1`. Otherwise the next scanner
+  can run. Warden ignores late reports from timed-out attempts. Timeouts
+  cause incomplete coverage (normally exit `3`) even if a report looked
+  complete. A blocking finding elsewhere still exits `1`. Without
+  `--timeout` the local CLI has no scanner deadline. The Action supplies
+  `--timeout` with a default of 600 seconds.
 - **Text from the project is printed escaped.** A project path, a line quoted from
   `.warden.yaml` or a URL can hold characters that drive a terminal. In everything
   Warden prints, on stdout and stderr, a character that is not printable is written

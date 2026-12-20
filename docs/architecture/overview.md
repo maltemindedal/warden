@@ -115,9 +115,12 @@ Those parts moved to separate modules when they began changing independently.
 3. **Run each enabled tool.** Each writes its native JSON into the report
    directory. Gitleaks has no flag for skipping paths, so `tooling` then drops
    the findings under `exclude_dirs` from its report. A tool that is missing or
-   fails produces a warning; the sequence continues regardless.
-4. **Aggregate.** Each report file that exists is parsed into a common `Finding`
-   record and severities are normalised onto one scale.
+   fails produces a warning and the sequence continues. The Action gives each
+   scanner 600 seconds by default. Local runs have a deadline only with
+   `--timeout`. The process result records timeouts independently of file state.
+4. **Aggregate.** Skip timed-out attempts even if a worker recreated the file
+   after cleanup. Parse the remaining reports into common `Finding` records
+   and normalise severities onto one scale.
 5. **Report and exit.** The CLI joins scanner outcomes with validated
    reports, decides the gate and writes the sorted aggregate. Version 2
    includes coverage even when findings take precedence or strict is off.

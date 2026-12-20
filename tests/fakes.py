@@ -31,6 +31,7 @@ class RecordingRunner:
     report_texts: dict[str, str] = field(default_factory=dict[str, str])
     """What to write for a given report file name, instead of `report_text`."""
     timed_out: bool = False
+    timed_out_reports: frozenset[str] = frozenset()
     commands: list[RecordedCommand] = field(default_factory=list[RecordedCommand])
 
     def __call__(
@@ -56,7 +57,7 @@ class RecordingRunner:
         return CommandResult(
             returncode=self.returncodes.get(self._report_name(command), self.returncode),
             warning=self.warning,
-            timed_out=self.timed_out,
+            timed_out=self.timed_out or self._report_name(command) in self.timed_out_reports,
         )
 
     @staticmethod

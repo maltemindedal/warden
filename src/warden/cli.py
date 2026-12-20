@@ -294,7 +294,10 @@ def run_audit(options: CliOptions, *, runner: tooling.CommandRunner) -> int:
     out.say()
     out.say("[*] Generating Final Report...")
     try:
-        collected = aggregate.collect(report_dir, max_report_bytes=options.max_report_bytes)
+        timed_out = frozenset(run.scanner.label for run in attempted if run.timed_out)
+        collected = aggregate.collect(
+            report_dir, max_report_bytes=options.max_report_bytes, timed_out=timed_out
+        )
         verdict = judge(collected.findings)
         outcomes: dict[str, ScannerOutcome] = {
             run.scanner.label: {
@@ -304,6 +307,8 @@ def run_audit(options: CliOptions, *, runner: tooling.CommandRunner) -> int:
             }
             for run in attempted
         }
+        for label in timed_out:
+            outcomes[label]["timed_out"] = True
         for label in collected.report["summary"]["tools_run"]:
             if label not in collected.valid_reports:
                 out.say(f"Warning: {label} reported errors or malformed records.")

@@ -79,6 +79,7 @@ When a reviewer corrects an agent, fix the mistake and add its rule here. A rule
 | GATE-001. Keep blocking findings from failed scans. Exit 1 takes precedence over incomplete coverage | `tests/test_cli.py` |
 | IO-001. The Action reads a read-only checkout and publishes only a fresh aggregate from private output | `tests/test_action.py`, `tests/test_cli.py` |
 | IO-002. Limit raw scanner JSON reads and rewrites. Refuse special files and links | `tests/test_cli.py`, `tests/test_aggregate.py`, `tests/test_fs.py` |
+| LIVE-001. Bound Action scanner runs. A timed-out scanner never contributes a report, even if a worker writes it late | `tests/test_action.py`, `tests/test_cli.py`, `tests/test_tooling.py` |
 | POLICY-001. Validate an explicit Action policy before launching scanners or writing output, even in advisory mode | `tests/test_action.py`, `tests/test_cli.py` |
 | AUTH-001. Static Action runs have no daemon socket. A policy conflict makes coverage incomplete | `tests/test_action.py`, `tests/test_cli.py` |
 | Reference docs match the code | `tests/test_docs.py` |
