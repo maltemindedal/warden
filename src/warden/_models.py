@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, NotRequired, TypedDict, cast, get_args
 
+DEFAULT_REPORT_BYTES: Final = 64 * 1024 * 1024
+
 Severity = Literal["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO", "UNKNOWN"]
 
 # Derived from the Literal rather than repeated, so the two cannot drift apart.
@@ -95,12 +97,14 @@ class CliOptions:
     report_version: int = 1
     output_dir: Path | None = None
     dast: Literal["auto", "disabled", "required"] = "auto"
+    max_report_bytes: int = DEFAULT_REPORT_BYTES
 
 
 @dataclass(slots=True, frozen=True)
 class AggregateCliOptions:
     report_dir: Path
     output_file: Path
+    max_report_bytes: int = DEFAULT_REPORT_BYTES
 
 
 @dataclass(slots=True, frozen=True)

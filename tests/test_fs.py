@@ -143,12 +143,12 @@ def test_a_file_longer_than_the_caller_will_hold_is_unreadable_and_read_no_furth
     over_it = fs.read_bytes(path, accept=fs.Accept.REGULAR_NO_LINK, max_bytes=10)
 
     assert at_the_limit == fs.Bytes(b"a" * 11)
-    assert over_it == fs.Unreadable("larger than 10 bytes")
+    assert over_it == fs.Unreadable("larger than 10 bytes", over_limit=True)
     if Path("/dev/zero").exists():
         endless = fs.read_bytes(
             Path("/dev/zero"), accept=fs.Accept.USER_GIVEN_OR_WARDEN_OWNED, max_bytes=10
         )
-        assert endless == fs.Unreadable("larger than 10 bytes")
+        assert endless == fs.Unreadable("larger than 10 bytes", over_limit=True)
 
 
 def test_append_line_adds_the_line_once_and_the_newline_the_last_line_lacks(

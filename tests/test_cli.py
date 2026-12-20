@@ -1026,3 +1026,97 @@ def test_an_unknown_zap_risk_is_retained_and_marks_the_run_incomplete(tmp_path: 
     assert _strict(tmp_path, runner, "--config", str(policy), "--dast", "required") == 3
     data = json.loads((tmp_path / "security_audit.json").read_text())
     assert data["findings"][0]["severity"] == "UNKNOWN"
+
+
+@pytest.mark.parametrize("extra", [[], ["--no-strict"]])
+def test_an_oversized_report_fails_after_the_remaining_scanners_run(
+    tmp_path: Path, capsys: CaptureFixture[str], extra: list[str]
+) -> None:
+    """IO-002. A byte budget cannot turn even advisory runs green by hiding findings."""
+    text = '{"Results":[]}' + " " * 20
+    runner = RecordingRunner(report_texts={**USABLE_REPORTS, "trivy.json": text})
+
+    assert _strict(tmp_path, runner, "--max-report-bytes", "32", *extra) == 1
+
+    captured = capsys.readouterr()
+    assert "trivy.json" in captured.err and "larger than 32 bytes" in captured.err
+    assert "PASS" not in captured.out
+    assert len(runner.commands) == 3
+    assert (tmp_path / ".security_reports/trivy.json").read_text() == text
+    assert not (tmp_path / "security_audit.json").exists()
+
+
+def test_a_rewrite_that_would_exceed_the_budget_preserves_the_original(tmp_path: Path) -> None:
+    """UTF-8 expansion and indentation must not make an otherwise readable report unusable."""
+    compact = '{"Results":[],"Name":"é"}'
+    pretty = json.dumps(json.loads(compact), indent=2, ensure_ascii=False)
+    text = compact.ljust(len(pretty) - 1)  # encoded pretty JSON is one byte over budget
+    runner = RecordingRunner(report_texts={**USABLE_REPORTS, "trivy.json": text})
+
+    assert _strict(tmp_path, runner, "--max-report-bytes", str(len(text.encode()))) == 0
+    assert (tmp_path / ".security_reports/trivy.json").read_bytes() == text.encode()
+    assert (tmp_path / "security_audit.json").is_file()
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", "1073741825"])
+def test_both_commands_refuse_invalid_report_limits(tmp_path: Path, value: str) -> None:
+    """A bad limit must stop the run before output preparation."""
+    args = ["--max-report-bytes", value]
+    with pytest.raises(SystemExit) as scan:
+        _strict(tmp_path, RecordingRunner(), *args)
+    with pytest.raises(SystemExit) as saved:
+        aggregate.main([str(tmp_path), str(tmp_path / "out.json"), *args])
+    assert scan.value.code == saved.value.code == 2
+    assert not (tmp_path / ".security_reports").exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_aggregation_rejects_a_pipe_without_waiting_for_a_writer(tmp_path: Path) -> None:
+    """The subprocess deadline keeps a blocking open from hanging the suite."""
+    os.mkfifo(tmp_path / "trivy.json")
+    target = tmp_path / "out.json"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from warden.aggregate import main; raise SystemExit(main())",
+            str(tmp_path),
+            str(target),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert proc.returncode == 1
+    assert "named pipe" in proc.stderr
+    assert not target.exists()
+
+
+def test_aggregation_rejects_a_link_instead_of_reading_its_target(tmp_path: Path) -> None:
+    """A saved report name cannot substitute a file from another directory."""
+    original = tmp_path / "other.json"
+    original.write_text("{}")
+    symlink_or_skip(tmp_path / "trivy.json", original)
+    target = tmp_path / "out.json"
+
+    assert aggregate.main([str(tmp_path), str(target)]) == 1
+    assert not target.exists()
+
+
+def test_a_rewrite_over_budget_keeps_findings_under_excluded_directories(
+    tmp_path: Path, capsys: CaptureFixture[str]
+) -> None:
+    """A skipped rewrite must not drop a secret by handing aggregation partial JSON."""
+    (tmp_path / ".warden.yaml").write_text("exclude_dirs:\n  - vendor\n")
+    text = (
+        '[{"RuleID":"key","File":"vendor/a"},{"RuleID":"key","File":"b","Extra":['
+        + "0," * 40
+        + "0]}]"
+    )
+    runner = RecordingRunner(report_texts={**USABLE_REPORTS, "gitleaks.json": text})
+
+    assert _strict(tmp_path, runner, "--max-report-bytes", str(len(text))) == 1
+    assert "Indenting gitleaks.json" in capsys.readouterr().out
+    assert (tmp_path / ".security_reports/gitleaks.json").read_text() == text
+    report = json.loads((tmp_path / "security_audit.json").read_text())
+    assert {finding["file"] for finding in report["findings"]} == {"vendor/a", "b"}

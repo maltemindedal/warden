@@ -112,9 +112,8 @@ class Accept(enum.Enum):
     controls: `.warden.yaml`, which could otherwise point at any file the user can read and have
     its lines quoted in a warning, and `.gitignore`, which Warden appends to."""
     USER_GIVEN_OR_WARDEN_OWNED = enum.auto()
-    """Whatever is there, through symlinks, a pipe included. Only for a path the user typed
-    (`--config`) and for a report a scanner wrote into the directory Warden owns. Never for a
-    name the project chose: that is `REGULAR_NO_LINK`, with a `max_bytes`."""
+    """Whatever is there, through symlinks, a pipe included. Only for an explicit `--config`.
+    Scanner reports and project inputs use `REGULAR_NO_LINK` with a byte limit."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,7 +154,8 @@ class Unreadable:
     """There is a file, and opening, reading or decoding it failed."""
 
     reason: str
-    """`strerror` or the codec's message. Never holds the path or the file's content."""
+    """`strerror`, a codec error or a size diagnostic. Never includes the file's contents."""
+    over_limit: bool = False
 
 
 Problem = Absent | NotRegular | Unlocatable | Unreadable
@@ -204,15 +204,23 @@ def read_bytes(path: Path, *, accept: Accept, max_bytes: int | None) -> Bytes | 
     flags = os.O_RDONLY | (0 if follow else _NO_FOLLOW) | (_NO_BLOCK if regular_only else 0)
     try:
         with _opened(path, flags, "rb") as handle:
-            opened = os.fstat(handle.fileno()).st_mode
-            if regular_only and not stat.S_ISREG(opened):
-                return NotRegular(_kind(opened))
+            opened = os.fstat(handle.fileno())
+            if regular_only and not stat.S_ISREG(opened.st_mode):
+                return NotRegular(_kind(opened.st_mode))
             if max_bytes is None:
                 return Bytes(handle.read())
-            data = handle.read(max_bytes + 1)
-            if len(data) > max_bytes:
-                return Unreadable(f"larger than {max_bytes} bytes")
-            return Bytes(data)
+            # Reject large regular files before allocating. The bounded read still catches
+            # growth after fstat and streams whose reported size is zero.
+            too_large = Unreadable(f"larger than {max_bytes} bytes", over_limit=True)
+            if stat.S_ISREG(opened.st_mode) and opened.st_size > max_bytes:
+                return too_large
+            # A large ceiling should not reserve that much memory for a tiny report.
+            data = io.BytesIO()
+            while chunk := handle.read(min(64 * 1024, max_bytes + 1 - data.tell())):
+                data.write(chunk)
+                if data.tell() > max_bytes:
+                    return too_large
+            return Bytes(data.getvalue())
     except OSError as error:
         if error.errno == errno.ELOOP and not follow:
             return NotRegular("a symbolic link")
@@ -405,13 +413,10 @@ class WritableFile:
 
 
 def owned_file(path: Path) -> WritableFile:
-    """A name Warden owns inside the project (`security_audit.json`): a symlink or named pipe
-    the project put there is replaced by the regular file Warden writes."""
+    """A scanner report or aggregate Warden owns. Replace the directory entry atomically."""
     return WritableFile(path, _OnLink.REPLACE)
 
 
 def as_given(path: Path) -> WritableFile:
-    """A path written where it leads, through a symlink: one the user typed
-    (`warden-aggregate <dir> <output>`), or the report a scanner just wrote into the directory
-    Warden owns, which is read and rewritten in place."""
+    """An explicit output path that follows links, such as the destination of `warden-aggregate`."""
     return WritableFile(path, _OnLink.FOLLOW)

@@ -7,8 +7,8 @@ from typing import Literal, cast
 from . import _fs as fs
 from . import _out as out
 from . import aggregate, config, tooling
-from ._json import JsonLimitError
-from ._models import CliOptions, ResolvedConfig, ScannerOutcome
+from ._json import ReportInputError
+from ._models import DEFAULT_REPORT_BYTES, CliOptions, ResolvedConfig, ScannerOutcome
 from ._scanners import SCANNERS, Scanner, rewrite_zap_target, url_problem
 from ._summary import judge, print_summary
 
@@ -90,6 +90,7 @@ def _parse_args(argv: list[str] | None = None) -> CliOptions:
         default="auto",
         help="Allow a configured target, forbid active scans, or require one",
     )
+    parser.add_report_limit(DEFAULT_REPORT_BYTES)
     namespace = parser.parse_args(argv)
     if namespace.strict_config and namespace.config is None:
         parser.error("--strict-config requires --config")
@@ -112,6 +113,7 @@ def _parse_args(argv: list[str] | None = None) -> CliOptions:
         timeout=timeout,
         strict=cast(bool, namespace.strict),
         strict_config=cast(bool, namespace.strict_config),
+        max_report_bytes=cast(int, namespace.max_report_bytes),
         report_version=cast(int, namespace.report_version),
         output_dir=output_dir,
         dast=cast(Literal["auto", "disabled", "required"], namespace.dast),
@@ -197,6 +199,7 @@ def _run_enabled_tools(
     resolved: ResolvedConfig,
     runner: tooling.CommandRunner,
     timeout: float | None,
+    max_report_bytes: int,
 ) -> list[tooling.ToolRunResult]:
     """Keep process outcomes until the corresponding reports have been parsed."""
     total = len(SCANNERS)
@@ -221,7 +224,9 @@ def _run_enabled_tools(
             exclude_dirs=resolved.exclude_dirs,
             url=resolved.url,
         )
-        result = tooling.run_scanner(scanner, request, runner, timeout=timeout)
+        result = tooling.run_scanner(
+            scanner, request, runner, timeout=timeout, max_report_bytes=max_report_bytes
+        )
         _print_result(result)
         attempted.append(result)
     return attempted
@@ -278,13 +283,18 @@ def run_audit(options: CliOptions, *, runner: tooling.CommandRunner) -> int:
             resolved = replace(resolved, url="")
 
     attempted = _run_enabled_tools(
-        options.project_root, report_dir, resolved, runner, options.timeout
+        options.project_root,
+        report_dir,
+        resolved,
+        runner,
+        options.timeout,
+        options.max_report_bytes,
     )
 
     out.say()
     out.say("[*] Generating Final Report...")
     try:
-        collected = aggregate.collect(report_dir)
+        collected = aggregate.collect(report_dir, max_report_bytes=options.max_report_bytes)
         verdict = judge(collected.findings)
         outcomes: dict[str, ScannerOutcome] = {
             run.scanner.label: {
@@ -313,7 +323,7 @@ def run_audit(options: CliOptions, *, runner: tooling.CommandRunner) -> int:
         aggregate.write_report(output, collected.report)
     except fs.ProjectIOError as error:
         return out.error("warden", f"cannot read the reports or write {output_file.name}: {error}")
-    except JsonLimitError as error:
+    except ReportInputError as error:
         return out.error("warden", f"{error}, {aggregate.FAILS_CLOSED}")
     print_summary(verdict=verdict, output_file=output_file, incomplete=incomplete is not None)
     if incomplete is not None:

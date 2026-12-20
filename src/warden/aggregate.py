@@ -6,15 +6,16 @@ from typing import cast
 
 from . import _fs as fs
 from . import _out as out
-from ._json import JsonLimitError, load_json, write_json
+from ._json import ReportInputError, load_json, write_json
 from ._models import (
+    DEFAULT_REPORT_BYTES,
     AggregateCliOptions,
     AggregateReportDict,
     Finding,
     FindingDict,
 )
 from ._parsers import severity_rank
-from ._scanners import SCANNERS, Scanner
+from ._scanners import SCANNERS
 from ._summary import judge, print_summary
 
 
@@ -41,27 +42,6 @@ def finding_to_dict(finding: Finding) -> FindingDict:
 FAILS_CLOSED = "so the audit fails rather than pass without the findings it may hold."
 
 
-def _load_reports(report_dir: Path) -> list[tuple[Scanner, object | None]]:
-    """Read every scanner's report, warning about any that is present but unusable.
-
-    One that is more JSON than Python can parse raises `JsonLimitError`: it may hold findings,
-    so the audit fails rather than pass without them.
-    """
-    reports: list[tuple[Scanner, object | None]] = []
-    for scanner in SCANNERS:
-        loaded = load_json(report_dir / scanner.report_file)
-        if loaded.error is not None:
-            out.say(f"Warning: Could not parse {scanner.report_file}: {loaded.error}")
-        elif loaded.found and not scanner.reads_report(loaded.data):
-            shape = "array" if scanner.report_is_array else "object"
-            out.say(
-                f"Warning: {scanner.report_file} is not the JSON {shape} {scanner.label} writes, "
-                f"so {scanner.label} is left out of tools_run."
-            )
-        reports.append((scanner, loaded.data))
-    return reports
-
-
 @dataclass(frozen=True, slots=True)
 class Collection:
     findings: list[Finding]
@@ -69,14 +49,27 @@ class Collection:
     valid_reports: frozenset[str]
 
 
-def collect(report_dir: Path) -> Collection:
-    """Classify the very same data we parse. Even incomplete scans can have findings."""
-    reports = _load_reports(report_dir)
-    tools_run: list[str] = [
-        scanner.label for scanner, data in reports if scanner.reads_report(data)
-    ]
-    valid = frozenset(scanner.label for scanner, data in reports if scanner.valid_report(data))
-    findings = [finding for scanner, raw_report in reports for finding in scanner.parse(raw_report)]
+def collect(report_dir: Path, *, max_report_bytes: int = DEFAULT_REPORT_BYTES) -> Collection:
+    """Parse and validate one report at a time, retaining findings even on incomplete scans."""
+    tools_run: list[str] = []
+    valid: set[str] = set()
+    findings: list[Finding] = []
+    for scanner in SCANNERS:
+        loaded = load_json(report_dir / scanner.report_file, max_bytes=max_report_bytes)
+        if loaded.error is not None:
+            out.say(f"Warning: Could not parse {scanner.report_file}: {loaded.error}")
+        elif scanner.reads_report(loaded.data):
+            tools_run.append(scanner.label)
+        elif loaded.found:
+            shape = "array" if scanner.report_is_array else "object"
+            out.say(
+                f"Warning: {scanner.report_file} is not the JSON {shape} {scanner.label} writes, "
+                f"so {scanner.label} is left out of tools_run."
+            )
+        if scanner.valid_report(loaded.data):
+            valid.add(scanner.label)
+        findings.extend(scanner.parse(loaded.data))
+        del loaded  # release the raw document before decoding the next one
     findings.sort(key=lambda finding: severity_rank(finding.severity))
     report: AggregateReportDict = {
         "summary": {
@@ -85,11 +78,13 @@ def collect(report_dir: Path) -> Collection:
         },
         "findings": [finding_to_dict(finding) for finding in findings],
     }
-    return Collection(findings, report, valid)
+    return Collection(findings, report, frozenset(valid))
 
 
-def build_report(report_dir: str | Path) -> tuple[list[Finding], AggregateReportDict]:
-    result = collect(Path(report_dir))
+def build_report(
+    report_dir: str | Path, *, max_report_bytes: int = DEFAULT_REPORT_BYTES
+) -> tuple[list[Finding], AggregateReportDict]:
+    result = collect(Path(report_dir), max_report_bytes=max_report_bytes)
     return result.findings, result.report
 
 
@@ -114,6 +109,7 @@ def _parse_args(argv: list[str] | None = None) -> AggregateCliOptions:
     parser.add_argument(
         "output_file", type=out.path_argument, help="Path to write the aggregated JSON report"
     )
+    parser.add_report_limit(DEFAULT_REPORT_BYTES)
     namespace = parser.parse_args(argv)
     report_dir = cast(Path, namespace.report_dir)
     try:
@@ -125,6 +121,7 @@ def _parse_args(argv: list[str] | None = None) -> AggregateCliOptions:
     return AggregateCliOptions(
         report_dir=report_dir,
         output_file=cast(Path, namespace.output_file),
+        max_report_bytes=cast(int, namespace.max_report_bytes),
     )
 
 
@@ -133,10 +130,12 @@ def main(argv: list[str] | None = None) -> int:
     options = _parse_args(argv)
     out.say(f"--- Aggregating Reports from {options.report_dir} ---")
     try:
-        findings, report = build_report(options.report_dir)
+        findings, report = build_report(
+            options.report_dir, max_report_bytes=options.max_report_bytes
+        )
         verdict = judge(findings)
         write_report(fs.as_given(options.output_file), report)
-    except JsonLimitError as error:
+    except ReportInputError as error:
         return out.error("warden-aggregate", f"{error}, {FAILS_CLOSED}")
     print_summary(verdict=verdict, output_file=options.output_file)
     return 1 if verdict.failed else 0
