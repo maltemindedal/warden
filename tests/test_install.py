@@ -427,6 +427,15 @@ def test_the_installer_and_the_dockerfile_pin_the_same_versions_and_digests() ->
     assert len(_pins(install, r'TRIVY_SHA256="([0-9a-f]{64})"')) == 2
 
 
+def test_the_runtime_image_pins_the_python_base_by_digest() -> None:
+    """A floating tag can change the runtime between builds of the same commit."""
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    stages = re.findall(r"(?im)^FROM[ \t]+(.+)$", dockerfile)
+    assert re.fullmatch(r"python:3\.11-slim-trixie@sha256:[0-9a-f]{64}", stages[-1]), (
+        "Pin the Python base to the multi-platform index digest. See CONTRIBUTING.md."
+    )
+
+
 def test_the_uv_pins_in_the_dockerfile_and_both_installers_agree() -> None:
     """Dependabot bumps the Dockerfile alone; the failure names the command that fixes it."""
     problems = sync_pins.sync(REPO_ROOT, write=False)
