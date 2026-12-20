@@ -5,12 +5,14 @@ import io
 import os
 import re
 import shutil
+import ssl
 import stat
 import subprocess
 import sys
 import tarfile
 import tomllib
 from pathlib import Path
+from urllib.request import BaseHandler, Request
 
 import pytest
 
@@ -453,6 +455,32 @@ def test_the_uv_pins_in_the_dockerfile_and_both_installers_agree() -> None:
     problems = sync_pins.sync(REPO_ROOT, write=False)
 
     assert not problems, "\n".join([*problems, f"Fix: run `{sync_pins.COMMAND}` and commit."])
+
+
+def test_the_release_lookup_verifies_github_and_rejects_redirects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep the real TLS settings and request construction while serving an offline redirect."""
+
+    class Redirect(io.BytesIO):
+        status = 302
+
+    class OfflineHTTPS(BaseHandler):
+        def __init__(self, *, context: ssl.SSLContext) -> None:
+            self.context = context
+
+        def https_open(self, request: Request) -> Redirect:
+            assert self.context.verify_mode == ssl.CERT_REQUIRED
+            assert self.context.check_hostname
+            assert (
+                request.full_url == "https://api.github.com/repos/astral-sh/uv/releases/tags/1.2.3"
+            )
+            assert request.timeout == 30
+            return Redirect()
+
+    monkeypatch.setattr(sync_pins, "HTTPSHandler", OfflineHTTPS)
+    with pytest.raises(SystemExit, match="HTTP 302"):
+        sync_pins.release_digests("1.2.3")
 
 
 def _uv_tree(root: Path, *, docker: str, sh: str, powershell: str) -> None:
