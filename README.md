@@ -16,9 +16,12 @@ Windows, locally or in CI. Intel Macs are not supported.
 
 ## Quick start
 
-Requires **Python 3.11+**, **Docker**, and **Git**. The installer fetches uv,
-Trivy, and Gitleaks if you don't already have them. If Gitleaks is already
-installed, use a version with the [directory command](https://github.com/gitleaks/gitleaks#dir)
+Use **Git** to clone Warden. The installer sets up **Python 3.11** with uv
+and tries to install missing copies of Trivy and Gitleaks. Native static
+scans run without Docker. You need Docker for the optional ZAP scan or
+to run Warden as a container.
+
+If Gitleaks is already installed, use a version with the [directory command](https://github.com/gitleaks/gitleaks#dir)
 (8.19.0 or newer).
 
 ```bash

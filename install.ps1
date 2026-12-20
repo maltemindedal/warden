@@ -6,11 +6,6 @@ $UvBinPath = Join-Path $HOME ".local\bin"
 # uv is installed at a pinned version. install.sh pins the same version.
 $UvVersion = "0.13.15"
 
-if (!(Get-Command docker -ErrorAction SilentlyContinue)) {
-    Write-Error "Missing requirement: Docker. Please install it first."
-    exit 1
-}
-
 if (!(Get-Command uv -ErrorAction SilentlyContinue)) {
     Write-Host "   -> Installing uv..."
     & powershell -ExecutionPolicy Bypass -c "irm https://astral.sh/uv/$UvVersion/install.ps1 | iex"

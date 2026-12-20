@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import sync_pins
-from fakes import skip_unless_executable
+from fakes import skip_unless_executable, symlink_or_skip
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 INSTALL_SH = REPO_ROOT / "install.sh"
@@ -25,7 +25,7 @@ def stubs(tmp_path: Path) -> Path:
     """Stand-ins for every tool install.sh looks for, so it installs and downloads nothing."""
     stub_dir = tmp_path / "stubs"
     stub_dir.mkdir()
-    for name in ("docker", "uv", "trivy", "gitleaks"):
+    for name in ("uv", "trivy", "gitleaks"):
         stub = stub_dir / name
         stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         stub.chmod(0o755)
@@ -206,6 +206,39 @@ def test_a_zsh_login_shell_gets_zshrc_wherever_zsh_is_installed(
     assert not (home / ".bashrc").exists()
 
 
+@pytest.mark.parametrize("installer", ["install.sh", "install.ps1"])
+def test_the_native_installer_reaches_uv_without_docker(
+    tmp_path: Path, stubs: Path, installer: str
+) -> None:
+    """Keep the host's Docker CLI off PATH even on CI runners that ship it in /usr/bin."""
+    log = tmp_path / "calls.log"
+    _log_stub(stubs, "uv", log)
+    if installer == "install.ps1":
+        pwsh = shutil.which("pwsh")
+        if pwsh is None:
+            pytest.skip("the PowerShell installer needs pwsh")
+        command = [pwsh, "-NoProfile", "-NonInteractive", "-File"]
+    else:
+        command = ["/bin/bash"]
+        _stub_host(stubs, kernel="Linux", machine="x86_64", translated=None)
+        for name in ("dirname", "grep", "mkdir"):
+            executable = shutil.which(name)
+            assert executable is not None
+            symlink_or_skip(stubs / name, Path(executable))
+
+    completed = subprocess.run(
+        [*command, str(REPO_ROOT / installer)],
+        cwd=tmp_path,
+        env={"HOME": str(tmp_path), "PATH": str(stubs)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert "uv\ntool\ninstall\n" in log.read_text(encoding="utf-8")
+
+
 def test_install_sh_on_darwin_x86_64_exits_before_any_check_download_or_install(
     tmp_path: Path, stubs: Path
 ) -> None:
@@ -214,7 +247,6 @@ def test_install_sh_on_darwin_x86_64_exits_before_any_check_download_or_install(
     home.mkdir()
     log = tmp_path / "calls.log"
     _stub_host(stubs, kernel="Darwin", machine="x86_64", translated=None)
-    _log_stub(stubs, "docker", log)
     _log_stub(stubs, "uv", log)
 
     refused = _run_install(home, stubs)
@@ -223,16 +255,7 @@ def test_install_sh_on_darwin_x86_64_exits_before_any_check_download_or_install(
     assert _INTEL_MAC in refused.stdout
     assert _NATIVE_ARM not in refused.stdout
     assert "Detected:" not in refused.stdout
-    assert "Missing requirement: Docker" not in refused.stdout
     assert "Installation complete!" not in refused.stdout
-    assert not log.exists()
-
-    (stubs / "docker").unlink()
-    refused_without_docker = _run_install(home, stubs)
-
-    assert refused_without_docker.returncode == 1
-    assert _INTEL_MAC in refused_without_docker.stdout
-    assert "Missing requirement: Docker" not in refused_without_docker.stdout
     assert not log.exists()
 
 
@@ -244,7 +267,6 @@ def test_install_sh_on_darwin_x86_64_under_rosetta_names_a_native_terminal(
     home.mkdir()
     log = tmp_path / "calls.log"
     _stub_host(stubs, kernel="Darwin", machine="x86_64", translated="1")
-    _log_stub(stubs, "docker", log)
     _log_stub(stubs, "uv", log)
 
     refused = _run_install(home, stubs)

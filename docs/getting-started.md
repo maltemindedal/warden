@@ -22,12 +22,13 @@ it only runs when you give it one.
 ## Prerequisites
 
 - **Python 3.11 or newer.** The installers download 3.11 for you.
-- **Docker.** Required by both installers, which exit if it is missing. Only the
-  optional ZAP scan uses Docker. The other three tools run natively.
 - **Git**, to clone the repository.
+- **Docker** only for the optional ZAP scan or to run Warden as a container.
+  You can install Warden and run all three static scanners without it.
 
-You do not need to install Trivy, Semgrep, or Gitleaks yourself. The installer
-handles Trivy and Gitleaks; Semgrep arrives as a Python dependency.
+Semgrep arrives as a Python dependency. If the installer cannot install
+Trivy or Gitleaks, install the missing tool manually. An incomplete scan
+fails the default strict gate.
 Warden looks for Semgrep on `PATH` first and falls back to the scripts
 directory of its own Python environment, including an isolated uv tool install. A Trivy you
 install yourself must be 0.37 or newer.
@@ -54,10 +55,9 @@ cd warden
 .\install.ps1
 ```
 
-The installer checks for Docker, installs [uv](https://docs.astral.sh/uv/) if
-you don't have it, installs Trivy and Gitleaks if they are missing, then
-installs Warden itself as a uv tool. It also adds `~/.local/bin` to your `PATH`
-if it isn't already there.
+The installer installs [uv](https://docs.astral.sh/uv/) if needed, tries
+to install missing copies of Trivy and Gitleaks, then installs Warden as
+a uv tool. It also adds `~/.local/bin` to your `PATH` if it isn't already there.
 
 What it downloads is pinned. On Linux, uv comes from its versioned installer, and
 Trivy and Gitleaks are fetched at a fixed version and installed only if the archive
@@ -167,7 +167,8 @@ To also scan a *running* application, start it, then pass its URL:
 warden --url "http://localhost:3000"
 ```
 
-This launches OWASP ZAP in a container, which is why Docker is a prerequisite.
+This step needs the Docker CLI and access to a running Docker daemon to
+launch OWASP ZAP in a container.
 Warden rewrites a URL host of `localhost` or `127.0.0.1` to
 `host.docker.internal` so the container can reach an app running on your machine.
 
