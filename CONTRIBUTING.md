@@ -124,7 +124,12 @@ does. Check the release's age before merging it, then run
 `python3 tools/sync_pins.py` on that pull request's branch. It copies the
 Dockerfile's version into `UV_VERSION` in `install.sh` and `$UvVersion` in
 `install.ps1` (a test fails until all three agree, and its message names this
-command).
+command). On a version change the helper reads the public GitHub release
+metadata for the matching uv tag and updates the six archive hashes.
+Review the assets and SHA-256 values against the
+[official releases](https://github.com/astral-sh/uv/releases). The
+offline `python3 tools/sync_pins.py --check` checks version agreement
+and pin structure. It cannot authenticate release contents.
 
 For a Python base update, run `docker buildx imagetools inspect python:3.11-slim-trixie`.
 Check that the index lists both `linux/amd64` and `linux/arm64` and that the

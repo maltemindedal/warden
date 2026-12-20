@@ -39,15 +39,40 @@ case "$OS" in
 esac
 echo "   Detected: $OS_TYPE"
 
-if ! command -v uv >/dev/null 2>&1; then
-	echo -e "${YELLOW}   -> Installing uv...${NC}"
-	curl -LsSf "https://astral.sh/uv/${UV_VERSION}/install.sh" | sh
-fi
+# Verify uv itself before extracting it. Static Linux builds work without a libc probe.
+install_uv() (
+	local asset archive expected digest dir
+	case "$OS_TYPE/$(uname -m)" in
+		Mac/arm64|Mac/aarch64) asset="uv-aarch64-apple-darwin.tar.gz:fd5de59c5e2bb987ee79ecfc4176973a0ad0befa8a8833e2dbf09a17678a6c21" ;;
+		Linux/x86_64|Linux/amd64) asset="uv-x86_64-unknown-linux-musl.tar.gz:9312d81a64fc84137f4dadcd7159dbe5d646abb5d1d409a7f3c5a3ba2f6eed3b" ;;
+		Linux/aarch64|Linux/arm64) asset="uv-aarch64-unknown-linux-musl.tar.gz:eab6756903bfbaf27015064efa62cf673666824af90cae099f5ba309005fd133" ;;
+		*) echo "No pinned uv archive for this platform. Install uv first." >&2; exit 1 ;;
+	esac
+	archive="${asset%:*}"
+	expected="${asset##*:}"
+	mkdir -p "$UV_BIN_DIR"
+	dir="$(mktemp -d "$UV_BIN_DIR/.warden-uv.XXXXXXXX")"
+	trap 'rm -rf "$dir"' EXIT
+	curl -fsSL "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/$archive" -o "$dir/uv.tar.gz"
+	if command -v sha256sum >/dev/null 2>&1; then
+		digest="$(sha256sum < "$dir/uv.tar.gz")"
+	else
+		digest="$(shasum -a 256 < "$dir/uv.tar.gz")"
+	fi
+	if [ "${digest%% *}" != "$expected" ]; then
+		echo "uv archive checksum mismatch. Stopping installation." >&2
+		exit 1
+	fi
+	tar -xzf "$dir/uv.tar.gz" -C "$dir" "${archive%.tar.gz}/uv"
+	ln "$dir/${archive%.tar.gz}/uv" "$UV_BIN_DIR/uv"
+)
 
-# The user's PATH as it stood, before uv's directory is added for this script's own use below.
-# The check at the end has to look at this one, or it can never find the directory missing.
 CALLER_PATH="$PATH"
 export PATH="$UV_BIN_DIR:$PATH"
+if ! command -v uv >/dev/null 2>&1; then
+	echo -e "${YELLOW}   -> Installing uv...${NC}"
+	install_uv
+fi
 
 # Where the Linux scanner binaries go. Prefer the system directory, escalate if
 # we cannot write it, and fall back to the user's own bin directory when there

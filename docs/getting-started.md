@@ -59,8 +59,12 @@ The installer installs [uv](https://docs.astral.sh/uv/) if needed, tries
 to install missing copies of Trivy and Gitleaks, then installs Warden as
 a uv tool. It also adds `~/.local/bin` to your `PATH` if it isn't already there.
 
-What it downloads is pinned. On Linux, uv comes from its versioned installer, and
-Trivy and Gitleaks are fetched at a fixed version and installed only if the archive
+If uv is missing, Warden verifies its release archive against a pinned
+SHA-256 before extraction and installs only `uv` in `~/.local/bin`.
+It stops on a download or checksum failure. This does not install
+`uvx` or configure uv self-updates. An existing uv is reused.
+
+On Linux, Trivy and Gitleaks are installed only if each release archive
 matches a SHA-256 recorded in `install.sh` (on Apple Silicon Macs they come from
 Homebrew, on Windows from Scoop or Chocolatey, at whatever version those carry).
 Warden's own dependencies are resolved when you install, not taken from `uv.lock`.

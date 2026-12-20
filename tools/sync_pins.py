@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copy the Dockerfile's uv version into install.sh and install.ps1.
+"""Sync uv versions and GitHub release archive digests in both installers.
 
 Dependabot bumps the `FROM ghcr.io/astral-sh/uv:<version>@sha256:...` line
 and cannot edit the installers. Run this after such a bump:
@@ -7,15 +7,18 @@ and cannot edit the installers. Run this after such a bump:
     python3 tools/sync_pins.py          rewrite the installers (idempotent)
     python3 tools/sync_pins.py --check  report drift, exit 1, change nothing
 
-Trivy and Gitleaks pins are not synced: their SHA-256 digests come from each
-release's checksums file, so a version alone cannot be copied across.
+Only a uv version change downloads release metadata. Review the resulting
+digests. Trivy and Gitleaks pins still need separate manual updates.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
+from collections.abc import Callable
+from http.client import HTTPSConnection
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,10 +40,44 @@ def dockerfile_uv_version(root: Path) -> str:
     return str(matches[0])
 
 
-def sync(root: Path, *, write: bool) -> list[str]:
-    """Return one line per pin that disagrees with the Dockerfile; fix them when `write`."""
+ARCHIVE = re.compile(r"(uv-[a-z0-9_-]+\.(?:tar\.gz|zip)):([0-9a-f]{64})")
+
+
+def release_digests(version: str) -> dict[str, str]:
+    """Only a version change needs the upstream release. Tests and --check stay offline."""
+    connection = HTTPSConnection("api.github.com", timeout=30)
+    try:
+        connection.request(
+            "GET",
+            f"/repos/astral-sh/uv/releases/tags/{version}",
+            headers={"User-Agent": "warden-sync-pins"},
+        )
+        response = connection.getresponse()
+        if response.status != 200:
+            raise SystemExit(f"Could not read uv {version} release (HTTP {response.status})")
+        release = json.load(response)
+    finally:
+        connection.close()
+    if release["tag_name"] != version or release["draft"] or release["prerelease"]:
+        raise SystemExit(f"Expected a published uv {version} release")
+    return {
+        asset["name"]: asset["digest"].removeprefix("sha256:")
+        for asset in release["assets"]
+        if re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or "")
+    }
+
+
+def sync(
+    root: Path,
+    *,
+    write: bool,
+    fetch: Callable[[str], dict[str, str]] = release_digests,
+) -> list[str]:
+    """Validate all updates before rewriting either installer."""
     version = dockerfile_uv_version(root)
     problems: list[str] = []
+    changes: dict[Path, str] = {}
+    digests: dict[str, str] | None = None
     for name, pattern in INSTALLER_PINS.items():
         path = root / name
         with path.open(encoding="utf-8", newline="") as handle:
@@ -48,13 +85,23 @@ def sync(root: Path, *, write: bool) -> list[str]:
         found = pattern.findall(text)
         if len(found) != 1:
             raise SystemExit(f"{name} has {len(found)} uv pin lines, expected 1")
+        archives = ARCHIVE.findall(text)
+        if len(archives) != 3 or len({asset for asset, _ in archives}) != 3:
+            raise SystemExit(f"{name} must pin three distinct uv archives")
         if found[0][1] == version:
             continue
         problems.append(f"{name} pins uv {found[0][1]}, the Dockerfile pins {version}")
         if write:
-            fixed = pattern.sub(rf"\g<1>{version}\g<3>", text)
-            with path.open("w", encoding="utf-8", newline="") as handle:
-                handle.write(fixed)
+            if digests is None:
+                digests = fetch(version)
+            for archive, old in archives:
+                digest = digests.get(archive)
+                if digest is None or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                    raise SystemExit(f"Missing SHA-256 for {archive} in uv {version}")
+                text = text.replace(f"{archive}:{old}", f"{archive}:{digest}")
+            changes[path] = pattern.sub(rf"\g<1>{version}\g<3>", text)
+    for path, fixed in changes.items():
+        path.write_text(fixed, encoding="utf-8", newline="")
     return problems
 
 
@@ -62,7 +109,10 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--check", action="store_true", help="report drift and exit 1")
     args = parser.parse_args(argv)
-    problems = sync(ROOT, write=not args.check)
+    try:
+        problems = sync(ROOT, write=not args.check)
+    except (OSError, ValueError, KeyError) as error:
+        raise SystemExit(f"Could not sync uv pins: {error}") from None
     for line in problems:
         print(line)
     return 1 if args.check and problems else 0

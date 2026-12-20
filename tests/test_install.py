@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import re
@@ -449,8 +450,11 @@ def _uv_tree(root: Path, *, docker: str, sh: str, powershell: str) -> None:
     (root / "Dockerfile").write_text(
         f"FROM ghcr.io/astral-sh/uv:{docker}@sha256:{digest} AS uv\n", encoding="utf-8"
     )
-    (root / "install.sh").write_text(f'#!/bin/bash\nUV_VERSION="{sh}"\n', encoding="utf-8")
-    (root / "install.ps1").write_text(f'$UvVersion = "{powershell}"\n', encoding="utf-8")
+    for name, version in (("install.sh", sh), ("install.ps1", powershell)):
+        original = (REPO_ROOT / name).read_text(encoding="utf-8")
+        pin = sync_pins.INSTALLER_PINS[name]
+        text = pin.sub(rf"\g<1>{version}\g<3>", original)
+        (root / name).write_text(text, encoding="utf-8")
 
 
 def test_sync_pins_copies_the_dockerfile_uv_version_into_both_installers_and_is_idempotent(
@@ -459,25 +463,32 @@ def test_sync_pins_copies_the_dockerfile_uv_version_into_both_installers_and_is_
     """A Dependabot-only Dockerfile bump used to need a hand edit of both installers."""
     _uv_tree(tmp_path, docker="0.13.7", sh="0.13.6", powershell="0.13.6")
 
-    first = sync_pins.sync(tmp_path, write=True)
-    second = sync_pins.sync(tmp_path, write=True)
+    def fetch(version: str) -> dict[str, str]:
+        assert version == "0.13.7"
+        return {
+            archive: "b" * 64
+            for name in sync_pins.INSTALLER_PINS
+            for archive, _ in sync_pins.ARCHIVE.findall((tmp_path / name).read_text())
+        }
+
+    first = sync_pins.sync(tmp_path, write=True, fetch=fetch)
+    second = sync_pins.sync(tmp_path, write=True, fetch=lambda _: pytest.fail("unexpected fetch"))
 
     assert len(first) == 2
     assert second == []
-    assert (tmp_path / "install.sh").read_text(encoding="utf-8") == (
-        '#!/bin/bash\nUV_VERSION="0.13.7"\n'
-    )
-    assert (tmp_path / "install.ps1").read_text(encoding="utf-8") == '$UvVersion = "0.13.7"\n'
+    for name in sync_pins.INSTALLER_PINS:
+        assert (tmp_path / name).read_text().count("b" * 64) == 3
 
 
 def test_sync_pins_check_reports_drift_without_changing_a_file(tmp_path: Path) -> None:
     """The check mode backs the parity test, so it must never write."""
     _uv_tree(tmp_path, docker="0.13.7", sh="0.13.7", powershell="0.13.6")
 
+    before = (tmp_path / "install.ps1").read_bytes()
     problems = sync_pins.sync(tmp_path, write=False)
 
     assert problems == ["install.ps1 pins uv 0.13.6, the Dockerfile pins 0.13.7"]
-    assert (tmp_path / "install.ps1").read_text(encoding="utf-8") == '$UvVersion = "0.13.6"\n'
+    assert (tmp_path / "install.ps1").read_bytes() == before
 
 
 def _function_text(name: str) -> str:
@@ -581,3 +592,80 @@ def test_a_failed_extraction_is_a_failed_install_so_the_warning_is_printed(
 def test_the_installer_and_shell_launchers_keep_the_executable_bit(script: str) -> None:
     """Invoking a script through bash can hide a lost executable bit in the checkout."""
     assert (REPO_ROOT / script).stat().st_mode & stat.S_IXUSR
+
+
+def test_a_missing_uv_archive_digest_blocks_both_installer_updates(tmp_path: Path) -> None:
+    """A missing Windows asset must not leave the shell installer half upgraded."""
+    _uv_tree(tmp_path, docker="0.13.7", sh="0.13.6", powershell="0.13.6")
+    before = {name: (tmp_path / name).read_bytes() for name in sync_pins.INSTALLER_PINS}
+    assets = sync_pins.ARCHIVE.findall(before["install.sh"].decode())
+    with pytest.raises(SystemExit, match="Missing SHA-256"):
+        sync_pins.sync(tmp_path, write=True, fetch=lambda _: dict(assets))
+    for name, content in before.items():
+        assert (tmp_path / name).read_bytes() == content
+
+
+@pytest.mark.parametrize(
+    ("kernel", "machine", "target"),
+    [
+        ("Linux", "x86_64", "x86_64-unknown-linux-musl"),
+        ("Linux", "aarch64", "aarch64-unknown-linux-musl"),
+        ("Darwin", "arm64", "aarch64-apple-darwin"),
+    ],
+)
+@pytest.mark.parametrize("valid", [True, False])
+def test_uv_is_verified_before_extraction_and_use(
+    tmp_path: Path, stubs: Path, kernel: str, machine: str, target: str, valid: bool
+) -> None:
+    """Exercise the real bootstrap with a synthetic archive and no network or installed uv."""
+    _stub_host(stubs, kernel=kernel, machine=machine, translated=None)
+    (stubs / "uv").unlink()
+    archive = tmp_path / f"uv-{target}.tar.gz"
+    marker = tmp_path / "ran"
+    payload = f'#!/bin/sh\necho "$1" >> "{marker}"\n'.encode()
+    with tarfile.open(archive, "w:gz") as bundle:
+        entry = tarfile.TarInfo(f"uv-{target}/uv")
+        entry.mode = 0o755
+        entry.size = len(payload)
+        bundle.addfile(entry, io.BytesIO(payload))
+    checksum = hashlib.sha256(archive.read_bytes()).hexdigest() if valid else "0" * 64
+    script = tmp_path / "install.sh"
+    text = INSTALL_SH.read_text()
+    old = dict(sync_pins.ARCHIVE.findall(text))[archive.name]
+    script.write_text(text.replace(old, checksum))
+    _write_executable(
+        stubs,
+        "curl",
+        f'#!/bin/sh\ncase "$2" in */{archive.name}) cp "{archive}" "$4";; *) exit 22;; esac\n',
+    )
+    for tool in ("dirname", "mkdir", "mktemp", "cp", "rm", "ln", "grep", "tar", "gzip"):
+        executable = shutil.which(tool)
+        assert executable is not None
+        symlink_or_skip(stubs / tool, Path(executable))
+    hasher = "shasum" if kernel == "Darwin" else "sha256sum"
+    binary = shutil.which(hasher)
+    if binary is not None:
+        symlink_or_skip(stubs / hasher, Path(binary))
+    else:
+        _write_executable(
+            stubs,
+            hasher,
+            f"#!{sys.executable}\nimport hashlib,sys\n"
+            "print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())\n",
+        )
+    result = subprocess.run(
+        ["/bin/bash", str(script)],
+        env={"HOME": str(tmp_path), "PATH": str(stubs)},
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    dest = tmp_path / ".local/bin"
+    assert not list(dest.glob(".warden-uv.*"))
+    if valid:
+        assert result.returncode == 0, result.stderr
+        assert marker.read_text().splitlines() == ["python", "tool"]
+    else:
+        assert result.returncode != 0 and "checksum mismatch" in result.stderr
+        assert not marker.exists() and not (dest / "uv").exists()

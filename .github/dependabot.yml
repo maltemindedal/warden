@@ -6,7 +6,7 @@
 #
 # uv is also pinned in install.sh (UV_VERSION) and install.ps1 ($UvVersion). Dependabot cannot
 # edit those, so a uv-stage pull request fails CI (a test compares the three) until the two
-# scripts are changed to the same version in the same pull request.
+# scripts and their six archive hashes are updated with tools/sync_pins.py.
 #
 # Not covered, because Dependabot cannot read them: the Trivy and Gitleaks versions and
 # digests (Dockerfile build args, mirrored in install.sh). Bump those by hand, together.
