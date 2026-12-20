@@ -16,7 +16,7 @@ from semgrep.semgrep_interfaces.semgrep_output_v1 import MatchSeverity
 from warden import aggregate, cli, config
 from warden._models import DEFAULT_FAIL_ON_SEVERITIES
 from warden._parsers import SEVERITY_ALIASES, SEVERITY_RANK, ZAP_RISK_MAP, normalize_severity
-from warden._scanners import CATEGORY_ORDER, SCANNERS
+from warden._scanners import CATEGORY_ORDER, SCANNERS, ZAP_IMAGE
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI_DOC = Path("docs/reference/cli.md")
@@ -179,3 +179,9 @@ def test_the_scan_integrity_contract_names_live_regression_tests() -> None:
         }
         assert name in functions, (key, path, name)
         assert key in (ast.get_docstring(functions[name]) or ""), name
+
+
+def test_the_documented_zap_image_is_pinned_by_digest() -> None:
+    """A moving tag can change the active scanner without a Warden update."""
+    assert re.fullmatch(r"ghcr\.io/zaproxy/zaproxy@sha256:[0-9a-f]{64}", ZAP_IMAGE)
+    _require(CONFIG_DOC, f"| ZAP image | `{ZAP_IMAGE}` |")

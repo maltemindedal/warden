@@ -133,6 +133,14 @@ A digest from an individual platform entry would pin only that architecture.
 Review base updates promptly because rebuilding alone won't pick up fixes
 to the base image.
 
+Review the optional ZAP image separately. Dependabot does not track the
+Python constant. Run `docker buildx imagetools inspect ghcr.io/zaproxy/zaproxy:stable`
+and check the top-level digest and both Linux architectures as above.
+Update `ZAP_IMAGE` in `src/warden/_scanners.py` and the
+[configuration reference](docs/reference/configuration.md#fixed-values)
+together. Review upstream changes before accepting a new digest. The
+recorded command tests require no live scan.
+
 The Trivy and Gitleaks versions and digests are Dockerfile build args that
 Dependabot cannot read: change them by hand, in the `Dockerfile` and in `install.sh`
 together (a test fails if the two disagree).
