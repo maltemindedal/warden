@@ -131,20 +131,10 @@ Review the assets and SHA-256 values against the
 offline `python3 tools/sync_pins.py --check` checks version agreement
 and pin structure. It cannot authenticate release contents.
 
-For a Python base update, run `docker buildx imagetools inspect python:3.11-slim-trixie`.
-Check that the index lists both `linux/amd64` and `linux/arm64` and that the
-proposed digest matches the top-level `Digest` for the reviewed release.
-A digest from an individual platform entry would pin only that architecture.
-Review base updates promptly because rebuilding alone won't pick up fixes
-to the base image.
-
-Review the optional ZAP image separately. Dependabot does not track the
-Python constant. Run `docker buildx imagetools inspect ghcr.io/zaproxy/zaproxy:stable`
-and check the top-level digest and both Linux architectures as above.
-Update `ZAP_IMAGE` in `src/warden/_scanners.py` and the
-[configuration reference](docs/reference/configuration.md#fixed-values)
-together. Review upstream changes before accepting a new digest. The
-recorded command tests require no live scan.
+The Python base follows the `3.11-slim-trixie` tag and ZAP follows
+`stable`. Fresh pulls can change either image. Keep the ZAP tag in
+`src/warden/_scanners.py` and the [configuration reference](docs/reference/configuration.md#fixed-values)
+in sync. Use recorded commands for ZAP tests.
 
 The Trivy and Gitleaks versions and digests are Dockerfile build args that
 Dependabot cannot read: change them by hand, in the `Dockerfile` and in `install.sh`
