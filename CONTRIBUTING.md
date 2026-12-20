@@ -68,6 +68,9 @@ parsing and severity normalisation without running the real scanners. Command
 execution is injected rather than patched: tests pass the recording
 `CommandRunner` in `tests/fakes.py` and assert on the command line that was
 built, so the suite runs without Trivy, Semgrep, Gitleaks, or Docker installed.
+The integration tests in `tests/test_scanner_flags.py` skip missing binaries
+locally. When Gitleaks is present, a temporary project and a synthetic rule
+exercise clean, blocking and excluded results through the CLI.
 
 Warnings are errors here. If a dependency warning you cannot fix fails the run,
 silence just that warning with a narrow `filterwarnings` ignore entry in
@@ -136,7 +139,8 @@ manual dispatch:
   `quality` passes. The action's `strict` input defaults to `true`, so a scanner
   that leaves no usable report fails it (exit 3).
   It then runs `tests/test_scanner_flags.py` against the Trivy and Gitleaks
-  binaries copied out of the image it built, and fails if that test skips.
+  binaries copied out of the image it built. Any skip fails the job, including
+  a skipped Gitleaks integration test.
 
 The `scan` job means the project scans itself: a change that introduces a High
 or Critical finding will fail CI, including findings in workflow files or the

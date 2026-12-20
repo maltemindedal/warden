@@ -44,6 +44,7 @@ output directory per attempt and a trusted parent controlled by the caller.
 | GATE-001 | Findings win while missing coverage remains visible | `tests/test_cli.py::test_a_failed_scanner_keeps_blocking_findings_and_incomplete_coverage` |
 | IO-001 | Concurrent callers cannot reserve the same isolated destination | `tests/test_cli.py::test_private_output_is_exclusive_and_never_touches_the_source` |
 | IO-002 | Oversized reports fail the audit even in advisory mode | `tests/test_cli.py::test_an_oversized_report_fails_after_the_remaining_scanners_run` |
+| SCAN-001 | Gitleaks redacts working-file matches and preserves the gate after exclusions | `tests/test_scanner_flags.py::test_gitleaks_scans_working_files_and_redacts_matches_before_aggregation` |
 | LIVE-001 | Strict and advisory coverage distinguish timeouts from missing executables | `tests/test_cli.py::test_a_timeout_is_identifiable_in_coverage_even_in_advisory_mode` |
 | POLICY-001 | Invalid explicit policy under `--strict-config` blocks scanning and publication | `tests/test_cli.py::test_strict_config_stops_before_writing_or_launching_scanners` |
 | AUTH-001 | The caller controls whether DAST can run | `tests/test_cli.py::test_a_dast_policy_conflict_is_incomplete_without_starting_zap` |

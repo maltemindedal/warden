@@ -103,7 +103,15 @@ def test_the_clean_fixture_keeps_default_strict_mode_with_or_without_all_tools(
     _stub_static_scan(tmp_path)
     if complete:
         _stub(tmp_path, "trivy", """echo '{}' > "$6" """)
-        _stub(tmp_path, "gitleaks", """echo '[]' > "$6" """)
+        _stub(
+            tmp_path,
+            "gitleaks",
+            """while [ "$#" -gt 1 ]; do
+                if [ "$1" = --report-path ]; then echo '[]' > "$2"; exit; fi
+                shift
+            done
+            exit 2""",
+        )
         # A previous invocation in this evidence directory had no Trivy.
         (tmp_path / "trivy.skip").touch()
 

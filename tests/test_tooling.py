@@ -124,6 +124,7 @@ def test_semgrep_repeats_its_exclude_flag_per_directory(tmp_path: Path) -> None:
 
 
 def test_gitleaks_builds_its_command_line(tmp_path: Path) -> None:
+    """Use the supported directory command even when an older alias is still available."""
     runner = RecordingRunner()
 
     _run(GITLEAKS, tmp_path, runner)
@@ -131,10 +132,8 @@ def test_gitleaks_builds_its_command_line(tmp_path: Path) -> None:
     command = runner.commands[0]
     assert command.args == [
         "gitleaks",
-        "detect",
-        "--source",
+        "dir",
         ".",
-        "--no-git",
         "--report-path",
         str(tmp_path.resolve() / "gitleaks.json"),
         "--exit-code",
@@ -147,8 +146,7 @@ def test_gitleaks_builds_its_command_line(tmp_path: Path) -> None:
 
 
 def test_gitleaks_is_never_given_a_path_flag_because_it_has_none(tmp_path: Path) -> None:
-    """`gitleaks detect` rejects `--exclude-path` ("unknown flag", exit 126), which used to switch
-    secret scanning off for any project with `exclude_dirs` while the audit still passed."""
+    """An unsupported path flag once disabled secret scanning for projects with exclusions."""
     runner = RecordingRunner()
 
     _run(GITLEAKS, tmp_path, runner, exclude_dirs=["build", "", "node_modules"])

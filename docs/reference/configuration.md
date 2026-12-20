@@ -257,7 +257,8 @@ Not configurable, but useful to know:
 | Aggregated report | `security_audit.json` in the project root |
 | ZAP image | `ghcr.io/zaproxy/zaproxy:stable` |
 | Semgrep rules | `--config=auto` (Semgrep's registry-selected rule set) |
-| Gitleaks mode | `--no-git` (scans the working tree, not history) |
+| Gitleaks mode | `dir` (working tree only) |
 
-Note that Gitleaks runs with `--no-git`, so it inspects files as they are on
-disk. **Secrets that were committed and later removed are not detected.**
+Warden runs `gitleaks dir` from the project root. This includes untracked
+files, subject to Gitleaks rules and exclusions. **Secrets that were
+committed and later removed are not detected.**
