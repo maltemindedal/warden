@@ -80,10 +80,11 @@ Common causes:
 - **`... could not be started: <reason>`** The binary is there but the
   operating system would not run it, for example `Permission denied` on a file
   that is not executable. The other scanners still run.
-- **`... exited with status N.`** The tool ran and failed. Its stderr is
-  suppressed for Semgrep and Gitleaks, so run the tool directly to see why. A Trivy
-  older than 0.37 fails this way with `unknown flag: --scanners`, which Warden
-  passes: use 0.37 or newer (the installer and the image bring one).
+- **`... exited with status N.`** The tool ran and failed. Warden discards
+  scanner stdout and stderr because they can contain sensitive data or terminal
+  controls. For a static scanner, check its version and inspect its diagnostics
+  separately in a trusted environment. Trivy versions before 0.37 reject
+  `--scanners`. Use 0.37 or newer (the installer and the image bring one).
   For Gitleaks, check `gitleaks dir --help`. If the command is missing,
   upgrade Gitleaks to 8.19.0 or newer or use the bundled image.
 

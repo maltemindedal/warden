@@ -69,8 +69,9 @@ so the three entry points behave alike. `tests/test_boundaries.py` and the
 `TID251` entries in `pyproject.toml` fail on a `print`, a `sys.stdout`, a
 `sys.exit`, a `SystemExit`, a `logging`, `warnings` or `traceback` import, a
 `rich` import or an `argparse.ArgumentParser` anywhere else in the package.
-The scanners' own output is not covered: they inherit Warden's stdout and
-write to it directly.
+The production runner directs scanner and cleanup stdout and stderr to
+the null device. This keeps untrusted text out of the terminal without
+buffering it in memory. Exit statuses and report files still reach the gate.
 
 Every module that reads, writes or looks up a path imports `_fs`, which imports
 only the standard library. The project's files are hostile too: a name can be a
@@ -222,8 +223,8 @@ record carries a `summary_order`, and sorting that field produces
 ### Commands reach the operating system through a runner
 
 `run_scanner` does not call `subprocess` directly. It takes a `CommandRunner`,
-which receives the arguments, working directory, environment overrides, and
-stderr settings, then returns a `CommandResult`. `cli.py` passes
+which receives the arguments, working directory, environment overrides and
+timeout, then returns a `CommandResult`. `cli.py` passes
 `tooling.run_subprocess` in production. Tests pass a fake that records each
 call. This lets the tests cover ZAP arguments and host-path resolution without
 Docker.

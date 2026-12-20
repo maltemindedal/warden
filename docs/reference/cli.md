@@ -51,10 +51,14 @@ PowerShell habits and POSIX shells. All four spellings set the same value.
 - **The URL must start with lowercase `http://` or `https://`, have a host, hold
   only printable characters, and be at most 2048 characters long** (ZAP tests the
   prefix literally). Anything else (`localhost:3000` without a scheme, `HTTP://...`,
-  `ftp://...`, an escape sequence in the value, a longer URL) prints `Warning: the DAST URL ... is not usable` and skips
-  ZAP; the other scanners still run. Strict mode, the default, counts a refused URL
+  `ftp://...`, an escape sequence in the value, a longer URL) prints
+  `Warning: the DAST URL is not usable` with the reason and skips ZAP.
+  The other scanners still run. Strict mode, the default, counts a refused URL
   as ZAP failing to run (exit `3`); with `--no-strict` the exit code is unaffected. ZAP itself
   rejects such a target, so nothing that worked is lost.
+- Warden omits the DAST target from progress messages and URL validation
+  warnings. Keep secrets out of targets. The URL can still appear in process
+  arguments, `warden-config` output, reports and workflow inputs.
 - A URL host of `localhost` or `127.0.0.1` is rewritten to
   `host.docker.internal` before ZAP runs, so the ZAP container can reach an app
   on the host. Only the host is rewritten, not the same text in the path or query.
@@ -118,8 +122,11 @@ PowerShell habits and POSIX shells. All four spellings set the same value.
   ideographic space (`\u3000`). A character the output encoding cannot hold (a
   redirected stdout on a Windows code page) is written as `\uXXXX` as well. Other
   text is printed as it is. `security_audit.json` holds the exact values. The same
-  holds for `warden-config` and `warden-aggregate`. What the scanners print
-  themselves is not changed.
+  holds for `warden-config` and `warden-aggregate`.
+- Warden discards scanner stdout and stderr, including output from timeout
+  cleanup. It still reports progress, exit status warnings and report errors.
+  Treat logs as private because paths and configuration warnings can include
+  project data.
 - A report Warden cannot read or parse is named by its file name:
   `Warning: Could not parse trivy.json: <reason>`. The reason is the JSON error or
   the operating system's message (`Is a directory`), without the report's path.

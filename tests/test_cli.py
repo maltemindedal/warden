@@ -301,7 +301,7 @@ def test_an_unusable_dast_url_is_a_warning_and_zap_is_skipped(
     assert "\u202e" not in output
 
 
-def test_a_dast_url_past_the_length_limit_is_refused_and_quoted_cut_short(
+def test_a_dast_url_past_the_length_limit_is_refused_without_echoing_it(
     tmp_path: Path, capsys: CaptureFixture[str]
 ) -> None:
     """A URL of any length was printed whole on the `DAST URL:` line and passed to ZAP."""
@@ -314,6 +314,7 @@ def test_a_dast_url_past_the_length_limit_is_refused_and_quoted_cut_short(
     assert exit_code == cli.EXIT_INCOMPLETE
     assert not [command for command in runner.commands if url in command.args]
     assert "is not usable (it is longer than 2048 characters): skipping ZAP." in output
+    assert "example.com" not in output
     assert max(len(line) for line in output.splitlines()) < 300
 
 
@@ -359,15 +360,50 @@ def test_a_color_forcing_caller_environment_leaves_the_dast_url_cases_green(
     assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
-def test_a_usable_dast_url_is_announced_and_scanned(
+@pytest.mark.parametrize("host", ["private.example", "localhost"])
+def test_a_dast_target_stays_out_of_progress_messages_even_after_rewriting(
+    tmp_path: Path, capsys: CaptureFixture[str], host: str
+) -> None:
+    """The announcement and the loopback rewrite both used to print the entire URL."""
+    runner = RecordingRunner(report_texts={**USABLE_REPORTS, "zap.json": '{"site": []}'})
+    url = f"https://private-user@{host}:8443/private-path?private-query#private-fragment"
+    target = url.replace("localhost", "host.docker.internal")
+
+    status = cli.main(["--project-root", str(tmp_path), "--url", url], runner=runner)
+
+    captured = capsys.readouterr()
+    assert status == 0
+    assert _zap_target(runner) == target
+    assert "Running ZAP" in captured.out
+    assert all(
+        part not in captured.out + captured.err
+        for part in (
+            "private-user",
+            "private.example",
+            "private-path",
+            "private-query",
+            "private-fragment",
+        )
+    )
+    assert ("host.docker.internal" in captured.out) == (host == "localhost")
+
+
+def test_a_rejected_dast_target_is_explained_without_echoing_the_value(
     tmp_path: Path, capsys: CaptureFixture[str]
 ) -> None:
-    runner = RecordingRunner(report_text="{}")
+    """Quoting a malformed target still exposed its first characters to CI logs."""
+    policy = tmp_path / "policy.yaml"
+    policy.write_text("target_url: private-value\n", encoding="utf-8")
+    runner = RecordingRunner(report_texts=USABLE_REPORTS)
 
-    cli.main(["--project-root", str(tmp_path), "--url", "https://example.com"], runner=runner)
+    status = cli.main(["--project-root", str(tmp_path), "--config", str(policy)], runner=runner)
 
-    assert "   DAST URL: https://example.com" in capsys.readouterr().out
-    assert _zap_target(runner) == "https://example.com"
+    captured = capsys.readouterr()
+    assert status == cli.EXIT_INCOMPLETE
+    assert "does not start with http" in captured.out
+    assert "skipping ZAP" in captured.out
+    assert "private-value" not in captured.out + captured.err
+    assert all("zap-full-scan.py" not in command.args for command in runner.commands)
 
 
 def test_the_cli_prints_what_the_config_warned_about(
