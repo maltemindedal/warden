@@ -461,7 +461,20 @@ def test_a_scanner_that_timed_out_is_reported_as_a_warning_not_as_done(
     assert "Done." not in output
 
 
-USABLE_REPORTS = {"trivy.json": "{}", "semgrep.json": '{"results": []}', "gitleaks.json": "[]"}
+def _trivy_report(**fields: object) -> str:
+    """Trivy can omit Results entirely on an empty directory."""
+    return json.dumps(
+        {"SchemaVersion": 2, "ArtifactType": "filesystem", **fields},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+
+USABLE_REPORTS = {
+    "trivy.json": _trivy_report(),
+    "semgrep.json": '{"results": []}',
+    "gitleaks.json": "[]",
+}
 
 
 def _strict(tmp_path: Path, runner: RecordingRunner, *extra: str) -> int:
@@ -949,9 +962,9 @@ def test_a_failed_scanner_cannot_pass_strict_with_a_clean_report(
         ("semgrep.json", '{"results":[],"errors":[{"level":"error","code":7}]}'),
         ("semgrep.json", "{}"),
         ("semgrep.json", '{"results":null}'),
-        ("trivy.json", '{"Results":[{"Vulnerabilities":{}}]}'),
+        ("trivy.json", _trivy_report(Results=[{"Vulnerabilities": {}}])),
         ("gitleaks.json", "[null]"),
-        ("trivy.json", '{"Results":[{"Vulnerabilities":[{}]}]}'),
+        ("trivy.json", _trivy_report(Results=[{"Vulnerabilities": [{}]}])),
         ("semgrep.json", '{"results":[{"extra":{"severity":"UNRECOGNIZED"}}]}'),
     ],
 )
@@ -961,6 +974,60 @@ def test_unusable_records_do_not_count_as_complete_scans(
     """The parser can skip malformed records without noticing an incomplete scan."""
     runner = RecordingRunner(report_texts={**USABLE_REPORTS, name: text})
     assert _strict(tmp_path, runner) == 3
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        "{}",
+        '{"error":"unavailable"}',
+        '{"results":[]}',
+        '{"Results":[]}',
+        '{"SchemaVersion":2}',
+        '{"ArtifactType":"filesystem"}',
+        '{"SchemaVersion":2,"ArtifactType":"container_image"}',
+        '{"SchemaVersion":3,"ArtifactType":"filesystem"}',
+        '{"SchemaVersion":"2","ArtifactType":"filesystem"}',
+        '{"SchemaVersion":2.0,"ArtifactType":"filesystem"}',
+    ],
+)
+def test_trivy_coverage_requires_a_supported_filesystem_report(
+    tmp_path: Path, capsys: CaptureFixture[str], report: str
+) -> None:
+    """COV-002. Missing Results can mean a clean scan or a completely unrelated object."""
+    runner = RecordingRunner(report_texts={**USABLE_REPORTS, "trivy.json": report})
+    assert _strict(tmp_path, runner, "--report-version", "2") == 3
+    assert "PASS:" not in capsys.readouterr().out
+    data = json.loads((tmp_path / "security_audit.json").read_text())
+    assert "Trivy" in data["summary"]["tools_run"]
+    assert data["coverage"]["complete"] is False
+    assert data["coverage"]["exit_code"] == 3
+    assert data["coverage"]["outcomes"]["Trivy"] == {
+        "returncode": 0,
+        "accepted": True,
+        "valid_report": False,
+    }
+
+
+@pytest.mark.parametrize("extra", [[], ["--no-strict"]])
+@pytest.mark.parametrize("severity", ["HIGH", "LOW"])
+def test_an_unrecognized_trivy_schema_preserves_findings(
+    tmp_path: Path, severity: str, extra: list[str]
+) -> None:
+    """A later schema may carry readable findings even though coverage is uncertain."""
+    report = {
+        "SchemaVersion": 3,
+        "ArtifactType": "filesystem",
+        "Results": [{"Vulnerabilities": [{"Severity": severity}]}],
+    }
+    runner = RecordingRunner(report_texts={**USABLE_REPORTS, "trivy.json": json.dumps(report)})
+    status = 1 if severity == "HIGH" else (0 if extra else 3)
+    assert _strict(tmp_path, runner, "--report-version", "2", *extra) == status
+    data = json.loads((tmp_path / "security_audit.json").read_text())
+    assert data["summary"]["total_issues"] == 1
+    assert data["findings"][0]["severity"] == severity
+    assert data["coverage"]["complete"] is False
+    assert data["coverage"]["exit_code"] == status
 
 
 def test_a_failed_scanner_keeps_blocking_findings_and_incomplete_coverage(tmp_path: Path) -> None:
@@ -1040,7 +1107,7 @@ def test_explicit_unknown_and_warning_diagnostics_preserve_complete_coverage(
     runner = RecordingRunner(
         report_texts={
             **USABLE_REPORTS,
-            "trivy.json": '{"Results":[{"Vulnerabilities":[{"Severity":"UNKNOWN"}]}]}',
+            "trivy.json": _trivy_report(Results=[{"Vulnerabilities": [{"Severity": "UNKNOWN"}]}]),
             "semgrep.json": '{"results":[],"errors":[{"level":"warning"}]}',
         }
     )
@@ -1085,7 +1152,7 @@ def test_an_oversized_report_fails_after_the_remaining_scanners_run(
 
 def test_a_rewrite_that_would_exceed_the_budget_preserves_the_original(tmp_path: Path) -> None:
     """UTF-8 expansion and indentation must not make an otherwise readable report unusable."""
-    compact = '{"Results":[],"Name":"é"}'
+    compact = _trivy_report(Results=[], Name="é")
     pretty = json.dumps(json.loads(compact), indent=2, ensure_ascii=False)
     text = compact.ljust(len(pretty) - 1)  # encoded pretty JSON is one byte over budget
     runner = RecordingRunner(report_texts={**USABLE_REPORTS, "trivy.json": text})
@@ -1192,7 +1259,7 @@ def test_a_late_report_from_a_timed_out_scanner_cannot_reenter_the_audit(tmp_pat
         def _write_report(command: RecordedCommand, text: str) -> None:
             RecordingRunner._write_report(command, text)
             if RecordingRunner._report_name(command) == "semgrep.json":
-                (tmp_path / ".security_reports/trivy.json").write_text("{}")
+                (tmp_path / ".security_reports/trivy.json").write_text(_trivy_report())
 
     runner = LateWriter(
         timed_out_reports=frozenset({"trivy.json"}),

@@ -70,6 +70,8 @@ Common causes:
 
 - **`... reported errors or malformed records.`** Check the raw report
   privately. Semgrep can write JSON even when its rules failed to load.
+  For Trivy, check for `"SchemaVersion": 2` and `"ArtifactType": "filesystem"`.
+  An empty directory can produce a valid report without `Results`.
 
 - **`... was not found on PATH.`** The binary is missing. Re-run the installer,
   or use the [Docker image](running-with-docker.md), which bundles all three

@@ -108,10 +108,14 @@ writes from that attempt. Older version 2 reports omit `timed_out` even
 for timeouts, so a missing field alone cannot determine the reason for
 a null status. The standalone aggregator has no process history.
 
-Each list checked below must contain objects. Trivy can omit `Results` and
-`Vulnerabilities` when empty. Semgrep must have `results`. If present, `errors`
-must contain only warning or informational diagnostics (`warning`, `warn` or
-`info`, case insensitive). Gitleaks writes an array. ZAP needs `site` and an
+Trivy coverage requires the integer `SchemaVersion` equal to `2` and
+`ArtifactType` equal to `"filesystem"`. Trivy can omit `Results` and
+`Vulnerabilities` when empty. An empty object or an unsupported schema
+makes coverage incomplete. Warden still counts readable findings.
+
+All report lists described here must contain objects. Semgrep must have
+`results`. If present, `errors` must contain only warning or informational
+diagnostics (`warning`, `warn` or `info`, case insensitive). Gitleaks writes an array. ZAP needs `site` and an
 `alerts` list for each site. A missing or unrecognized Trivy or Semgrep
 severity or ZAP risk code makes coverage incomplete. An explicit `UNKNOWN`
 severity remains valid. Findings from readable records still count even

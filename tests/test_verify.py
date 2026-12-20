@@ -102,7 +102,9 @@ def test_the_clean_fixture_keeps_default_strict_mode_with_or_without_all_tools(
     """Use the real CLI with local scanner stand-ins so a silent opt-out changes the exit."""
     _stub_static_scan(tmp_path)
     if complete:
-        _stub(tmp_path, "trivy", """echo '{}' > "$6" """)
+        _stub(
+            tmp_path, "trivy", """echo '{"SchemaVersion":2,"ArtifactType":"filesystem"}' > "$6" """
+        )
         _stub(
             tmp_path,
             "gitleaks",

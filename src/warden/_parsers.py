@@ -81,10 +81,15 @@ def _known_severity(value: object) -> bool:
 
 
 def valid_trivy(report: object) -> bool:
-    """Trivy omits empty Results and Vulnerabilities lists."""
+    """Trivy omits empty lists, but even an empty filesystem scan identifies its schema."""
     root = as_mapping(report)
+    if root is None:
+        return False
+    version = root.get("SchemaVersion")
     return (
-        root is not None
+        isinstance(version, int)
+        and version == 2
+        and root.get("ArtifactType") == "filesystem"
         and _records(root.get("Results", []))
         and all(
             _records(result.get("Vulnerabilities", []))
