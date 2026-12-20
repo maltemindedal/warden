@@ -570,6 +570,16 @@ def test_strict_config_requires_an_explicit_policy(
     assert "--strict-config requires --config" in capsys.readouterr().err
 
 
+def test_trivy_recognizes_a_full_git_checkout_as_a_repository(tmp_path: Path) -> None:
+    """Trivy fs reports repository for a normal clone and filesystem for a linked worktree."""
+    report = _trivy_report(ArtifactType="repository")
+    runner = RecordingRunner(report_texts={**USABLE_REPORTS, "trivy.json": report})
+    assert _strict(tmp_path, runner, "--report-version", "2") == 0
+    data = json.loads((tmp_path / "security_audit.json").read_text())
+    assert data["coverage"]["complete"] is True
+    assert data["coverage"]["outcomes"]["Trivy"]["valid_report"] is True
+
+
 def test_strict_passes_when_every_scanner_that_ran_left_a_usable_report(
     tmp_path: Path, capsys: CaptureFixture[str]
 ) -> None:
@@ -986,12 +996,14 @@ def test_unusable_records_do_not_count_as_complete_scans(
         '{"SchemaVersion":2}',
         '{"ArtifactType":"filesystem"}',
         '{"SchemaVersion":2,"ArtifactType":"container_image"}',
+        '{"SchemaVersion":2,"ArtifactType":[]}',
+        '{"SchemaVersion":3,"ArtifactType":"repository"}',
         '{"SchemaVersion":3,"ArtifactType":"filesystem"}',
         '{"SchemaVersion":"2","ArtifactType":"filesystem"}',
         '{"SchemaVersion":2.0,"ArtifactType":"filesystem"}',
     ],
 )
-def test_trivy_coverage_requires_a_supported_filesystem_report(
+def test_trivy_coverage_requires_a_supported_scan_report(
     tmp_path: Path, capsys: CaptureFixture[str], report: str
 ) -> None:
     """COV-002. Missing Results can mean a clean scan or a completely unrelated object."""

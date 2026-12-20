@@ -76,7 +76,7 @@ When a reviewer corrects an agent, fix the mistake and add its rule here. A rule
 | Scanner facts live only in `SCANNERS` | `tests/test_scanners.py` |
 | A flag Warden builds exists in the pinned tool | `tests/test_scanner_flags.py`, run against the image's binaries in CI's `scan` job |
 | COV-001. A required scanner needs an accepted status and a valid report. `tools_run` alone cannot prove coverage | `tests/test_cli.py`, `tests/test_verify.py` |
-| COV-002. Trivy coverage requires filesystem schema 2 even when `Results` is absent. Keep readable findings from unsupported reports | `tests/test_cli.py` |
+| COV-002. Trivy coverage requires schema 2 for a filesystem or repository even when `Results` is absent. Keep readable findings from unsupported reports | `tests/test_cli.py` |
 | GATE-001. Keep blocking findings from failed scans. Exit 1 takes precedence over incomplete coverage | `tests/test_cli.py` |
 | DATA-002. Reject duplicate keys and non-finite numbers before rewriting reports or accepting local Semgrep bundles | `tests/test_cli.py`, `tests/test_aggregate.py` |
 | IO-001. The Action reads a read-only checkout and publishes only a fresh aggregate from private output | `tests/test_action.py`, `tests/test_cli.py` |

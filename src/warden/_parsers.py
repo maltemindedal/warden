@@ -89,7 +89,7 @@ def valid_trivy(report: object) -> bool:
     return (
         isinstance(version, int)
         and version == 2
-        and root.get("ArtifactType") == "filesystem"
+        and root.get("ArtifactType") in ("filesystem", "repository")
         and _records(root.get("Results", []))
         and all(
             _records(result.get("Vulnerabilities", []))

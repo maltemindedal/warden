@@ -107,7 +107,7 @@ still download data, and exclusions and inline suppressions still apply.
   fails the run (next item).
 - **A broken scan fails instead of passing, unless you pass `--no-strict`.** By
   default a scanner needs both an accepted exit status and a usable report.
-  For Trivy, even a clean scan needs a [schema 2 filesystem report](report-format.md#coverage).
+  For Trivy, even a clean scan needs a [supported schema 2 report](report-format.md#coverage).
   A refused or missing required target also counts against the scan. The message is
   `STRICT: <tools> did not produce a usable report, so the scan is incomplete; to accept an incomplete scan, pass --no-strict.`,
   and the run exits `3`. The summary's last line then reads
