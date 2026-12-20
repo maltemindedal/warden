@@ -164,15 +164,13 @@ def _print_status(result: tooling.ToolRunResult) -> None:
     out.say(f"   -> Warning: {result.scanner.label} exited with status {result.returncode}.")
 
 
-def _announce_zap_target(url: str) -> None:
+def _announce_loopback_rewrite(url: str) -> None:
     """A URL-targeting scanner runs in a container, where localhost is not the host."""
-    target = rewrite_zap_target(url)
-    if target != url:
+    if rewrite_zap_target(url) != url:
         out.say(
             "      (Detected localhost: switching to "
             "'host.docker.internal' for Docker compatibility)"
         )
-        out.say(f"      Targeting: {target}")
 
 
 def _url_scanners(resolved: ResolvedConfig) -> tuple[str, ...]:
@@ -216,7 +214,7 @@ def _run_enabled_tools(
 
         out.say(f"{stage} Running {scanner.label}...")
         if scanner.requires_url:
-            _announce_zap_target(resolved.url)
+            _announce_loopback_rewrite(resolved.url)
         request = tooling.scan_request(
             scanner,
             project_root=project_root,
@@ -269,18 +267,13 @@ def run_audit(options: CliOptions, *, runner: tooling.CommandRunner) -> int:
         skipped_for_url = _url_scanners(resolved)
         out.say("Warning: a target was requested but DAST is disabled.")
         resolved = replace(resolved, url="")
-    elif resolved.url:
-        problem = url_problem(resolved.url)
-        if problem is None:
-            out.say(f"   DAST URL: {resolved.url}")
-        else:
-            skipped_for_url = _url_scanners(resolved)
-            shown_url = out.shown(resolved.url)
-            out.say(
-                f"Warning: the DAST URL {shown_url} is not usable ({problem}): "
-                f"skipping {', '.join(skipped_for_url)}."
-            )
-            resolved = replace(resolved, url="")
+    elif resolved.url and (problem := url_problem(resolved.url)) is not None:
+        skipped_for_url = _url_scanners(resolved)
+        out.say(
+            f"Warning: the DAST URL is not usable ({problem}): "
+            f"skipping {', '.join(skipped_for_url)}."
+        )
+        resolved = replace(resolved, url="")
 
     attempted = _run_enabled_tools(
         options.project_root,

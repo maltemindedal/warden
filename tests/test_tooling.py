@@ -75,7 +75,6 @@ def test_trivy_builds_its_command_line(tmp_path: Path) -> None:
         "vuln",
     ]
     assert command.cwd == tmp_path.resolve()
-    assert not command.stderr_to_devnull
     assert command.env_overrides is None
 
 
@@ -106,7 +105,6 @@ def test_semgrep_builds_its_command_line(tmp_path: Path, monkeypatch: MonkeyPatc
         ".",
     ]
     assert command.cwd == tmp_path.resolve()
-    assert command.stderr_to_devnull
     assert command.env_overrides == {"PYTHONUTF8": "1"}
 
 
@@ -141,7 +139,6 @@ def test_gitleaks_builds_its_command_line(tmp_path: Path) -> None:
         "--redact",
     ]
     assert command.cwd == tmp_path.resolve()
-    assert command.stderr_to_devnull
     assert command.env_overrides is None
 
 
@@ -415,11 +412,28 @@ def test_resolve_host_report_dir_falls_back_to_the_local_path(
     assert resolve_host_report_dir(tmp_path) == tmp_path.resolve()
 
 
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_scanner_output_cannot_bypass_the_terminal_boundary(
+    tmp_path: Path, capfdbinary: pytest.CaptureFixture[bytes], exit_code: int
+) -> None:
+    """A child can echo private project data and terminal controls on either descriptor."""
+    child = (
+        "import sys\n"
+        "sys.stdout.buffer.write(b'private output\\x1b[31m\\n')\n"
+        "sys.stderr.buffer.write(b'private error\\xff\\n')\n"
+        f"raise SystemExit({exit_code})\n"
+    )
+
+    result = tooling.run_subprocess([sys.executable, "-c", child], cwd=tmp_path, timeout=30)
+
+    assert result.returncode == exit_code
+    assert capfdbinary.readouterr() == (b"", b"")
+
+
 def test_run_subprocess_reports_the_exit_code_and_applies_env_overrides(tmp_path: Path) -> None:
     result = tooling.run_subprocess(
         [sys.executable, "-c", "import os, sys; sys.exit(int(os.environ['WARDEN_TEST_EXIT']))"],
         cwd=tmp_path,
-        stderr_to_devnull=True,
         env_overrides={"WARDEN_TEST_EXIT": "3"},
     )
 
@@ -810,7 +824,6 @@ def test_a_timed_out_zap_container_is_killed_by_name(
     started, cleanup = runner.commands
     name = started.args[started.args.index("--name") + 1]
     assert cleanup.args == ["docker", "kill", name]
-    assert cleanup.stderr_to_devnull
 
 
 def test_no_container_is_killed_when_zap_finishes_or_a_static_scanner_times_out(

@@ -15,7 +15,6 @@ class RecordedCommand:
 
     args: list[str]
     cwd: Path
-    stderr_to_devnull: bool
     env_overrides: dict[str, str] | None
     timeout: float | None = None
 
@@ -39,14 +38,12 @@ class RecordingRunner:
         args: list[str],
         *,
         cwd: Path,
-        stderr_to_devnull: bool = False,
         env_overrides: dict[str, str] | None = None,
         timeout: float | None = None,
     ) -> CommandResult:
         command = RecordedCommand(
             args=list(args),
             cwd=cwd,
-            stderr_to_devnull=stderr_to_devnull,
             env_overrides=env_overrides,
             timeout=timeout,
         )

@@ -23,7 +23,6 @@ class CommandRunner(Protocol):
         args: list[str],
         *,
         cwd: Path,
-        stderr_to_devnull: bool = False,
         env_overrides: dict[str, str] | None = None,
         timeout: float | None = None,
     ) -> CommandResult: ...
@@ -124,7 +123,6 @@ def run_subprocess(
     args: list[str],
     *,
     cwd: Path,
-    stderr_to_devnull: bool = False,
     env_overrides: dict[str, str] | None = None,
     timeout: float | None = None,
 ) -> CommandResult:
@@ -138,7 +136,9 @@ def run_subprocess(
             args,
             cwd=str(cwd),
             env=environment,
-            stderr=subprocess.DEVNULL if stderr_to_devnull else None,
+            # Children can echo project text and targets outside _out. Reports go to files.
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             start_new_session=_OWN_SESSION,
         ) as process:
             try:
@@ -301,7 +301,6 @@ def run_scanner(
     result = runner(
         command.args,
         cwd=command.cwd,
-        stderr_to_devnull=command.stderr_to_devnull,
         env_overrides=command.env_overrides,
         timeout=timeout,
     )
@@ -309,9 +308,7 @@ def run_scanner(
         # Stop any sibling writer before unlinking, even when unlinking may fail.
         cleanup_warning = None
         if command.on_timeout is not None:
-            cleanup = runner(
-                command.on_timeout, cwd=command.cwd, stderr_to_devnull=True, timeout=30
-            )
+            cleanup = runner(command.on_timeout, cwd=command.cwd, timeout=30)
             if cleanup.returncode != 0 or cleanup.timed_out:
                 cleanup_warning = f"could not confirm that the {scanner.label} container stopped."
         report.remove()

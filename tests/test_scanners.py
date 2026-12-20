@@ -256,7 +256,7 @@ def test_an_http_url_with_a_host_is_a_usable_dast_target(url: str) -> None:
         ("http://example.com/\u009b", "contains control or non-printable characters"),
         ("http://example.com/\ud800", "contains control or non-printable characters"),
         ("http://exa\u00a0mple.com", "contains control or non-printable characters"),
-        # Nothing bounded the value, which is printed and handed to ZAP on its command line.
+        # Bound the value passed to ZAP on its command line.
         ("https://example.com/" + "a" * 2029, "is longer than 2048 characters"),
         ("https://example.com/" + "\x1b" * 5000, "is longer than 2048 characters"),
     ],

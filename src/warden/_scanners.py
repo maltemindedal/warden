@@ -45,7 +45,6 @@ class Command:
 
     args: list[str]
     cwd: Path
-    stderr_to_devnull: bool = False
     env_overrides: dict[str, str] | None = None
     on_timeout: list[str] | None = None
     """A command to run, best effort, after this one was stopped for running too long."""
@@ -82,7 +81,7 @@ def rewrite_zap_target(url: str) -> str:
 
 
 MAX_URL_LENGTH: Final[int] = 2048
-"""A scan target is a base URL. The value is printed and handed to ZAP on its command line."""
+"""A scan target is a base URL passed to ZAP on its command line."""
 
 
 def url_problem(url: str) -> str | None:
@@ -161,7 +160,6 @@ def _build_semgrep_command(request: ScanRequest) -> Command:
     return Command(
         args=args,
         cwd=request.project_root,
-        stderr_to_devnull=True,
         env_overrides={"PYTHONUTF8": "1"},
     )
 
@@ -181,7 +179,7 @@ def _build_gitleaks_command(request: ScanRequest) -> Command:
         # file and the line are read from it.
         "--redact",
     ]
-    return Command(args=args, cwd=request.project_root, stderr_to_devnull=True)
+    return Command(args=args, cwd=request.project_root)
 
 
 def _build_zap_command(request: ScanRequest) -> Command:
