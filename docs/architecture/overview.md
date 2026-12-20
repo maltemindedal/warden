@@ -42,7 +42,7 @@ All under `src/warden/`.
 | `aggregate.py` | Assembles the report from the parsed findings and writes it. Also the `warden-aggregate` entry point. |
 | `_parsers.py` | Turns each tool's JSON into `Finding` records and normalises severities. |
 | `_summary.py` | Creates a `Verdict` with counts, a category breakdown, and the build result, then lays out the terminal summary. |
-| `_json.py` | Reads and writes JSON and narrows types during parsing. Malformed JSON returns an error value. Byte and parser limits raise `JsonLimitError`, nonregular inputs raise `ReportInputError` and failed lookups raise `ProjectIOError`. |
+| `_json.py` | Reads and writes JSON and narrows types during parsing. JSON syntax errors return an error value. Byte and parser limits raise `JsonLimitError`, ambiguous JSON and nonregular inputs raise `ReportInputError` and failed lookups raise `ProjectIOError`. |
 | `_scanners.py` | One `Scanner` record per tool Warden knows about, the registry of them, and the code that builds each one's command line. |
 | `_models.py` | Shared dataclasses, typed dicts, and constants. No logic. |
 | `_fs.py` | The only module that touches the file system. A read returns an outcome (the text, absent, not a regular file, unlocatable, unreadable) and never raises. A write, a delete or a lookup raises `ProjectIOError` and nothing else. Text UTF-8 cannot encode (a lone surrogate) is written as its escape rather than raising. |
@@ -155,6 +155,12 @@ Aggregation validates and parses one raw report at a time, keeping findings
 and releasing the decoded input before loading the next. The [byte limit](../reference/report-format.md#input-files)
 applies during both tidying and aggregation. A refused input fails closed.
 If indentation alone would exceed the budget, the original remains usable.
+
+Reports and local Semgrep bundles share a decoder. It checks each object's
+keys before Python can discard duplicates and rejects non-finite numbers
+before reformatting can emit invalid JSON. A report that fails either check
+raises `ReportInputError`. Tidying leaves the original intact and aggregation
+stops even in advisory mode.
 
 Python's own parser limits also fail the audit.
 `json.loads` gives up on nesting past the recursion limit (about 1,000 levels on

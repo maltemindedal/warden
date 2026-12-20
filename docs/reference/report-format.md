@@ -43,6 +43,12 @@ accepted. The CLI flag `--max-report-bytes` sets the limit in bytes from
 memory before raising it. Decoded values, findings, the final aggregate
 and the scanner processes themselves can all consume additional memory.
 
+**JSON checks.** Both commands reject duplicate keys within a single
+object at any depth, including names that match after decoding escapes.
+Otherwise a later key could replace an earlier finding. Both also reject
+`NaN`, `Infinity`, `-Infinity` and numbers such as `1e999` that overflow
+to infinity during decoding. Quoted strings are unaffected.
+
 On refusal the command exits `1` without publishing a new aggregate,
 even with `--no-strict`. Never reuse a previous aggregate after an error.
 Warden leaves the raw input intact and allows remaining scanners to run.

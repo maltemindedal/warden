@@ -77,6 +77,7 @@ When a reviewer corrects an agent, fix the mistake and add its rule here. A rule
 | A flag Warden builds exists in the pinned tool | `tests/test_scanner_flags.py`, run against the image's binaries in CI's `scan` job |
 | COV-001. A required scanner needs an accepted status and a valid report. `tools_run` alone cannot prove coverage | `tests/test_cli.py`, `tests/test_verify.py` |
 | GATE-001. Keep blocking findings from failed scans. Exit 1 takes precedence over incomplete coverage | `tests/test_cli.py` |
+| DATA-002. Reject duplicate keys and non-finite numbers before rewriting reports or accepting local Semgrep bundles | `tests/test_cli.py`, `tests/test_aggregate.py` |
 | IO-001. The Action reads a read-only checkout and publishes only a fresh aggregate from private output | `tests/test_action.py`, `tests/test_cli.py` |
 | IO-002. Limit raw scanner JSON reads and rewrites. Refuse special files and links | `tests/test_cli.py`, `tests/test_aggregate.py`, `tests/test_fs.py` |
 | SCAN-001. Gitleaks scans working files and redacts matches before aggregation | `tests/test_scanner_flags.py` with the pinned binary |

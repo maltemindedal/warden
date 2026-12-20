@@ -465,3 +465,43 @@ def test_the_default_report_budget_rejects_a_large_sparse_file(tmp_path: Path) -
         handle.truncate(64 * 1024 * 1024 + 1)
     with pytest.raises(JsonLimitError, match="larger than 67108864 bytes"):
         load_json(tmp_path / "trivy.json")
+
+
+@pytest.mark.parametrize(
+    ("metadata", "problem"),
+    [
+        (r'{"private":1,"pr\u0069vate":2}', "a duplicate JSON key"),
+        ("NaN", "a non-finite JSON number"),
+        ("Infinity", "a non-finite JSON number"),
+        ("-Infinity", "a non-finite JSON number"),
+        ("1e999", "a non-finite JSON number"),
+        ("-1e999", "a non-finite JSON number"),
+    ],
+)
+def test_aggregation_rejects_ambiguous_json_at_any_depth(
+    tmp_path: Path, capsys: CaptureFixture[str], metadata: str, problem: str
+) -> None:
+    """Reject lossy input before parsing findings, without repeating scanner data."""
+    report = tmp_path / "semgrep.json"
+    raw = '{"results":[],"metadata":' + metadata + "}"
+    report.write_text(raw)
+    output = tmp_path / "audit.json"
+
+    assert main([str(tmp_path), str(output)]) == 1
+
+    captured = capsys.readouterr()
+    assert f"semgrep.json contains {problem}" in captured.err
+    assert "private" not in captured.err
+    assert "PASS" not in captured.out
+    assert report.read_text() == raw
+    assert not output.exists()
+
+
+def test_json_keys_may_recur_in_separate_objects(tmp_path: Path) -> None:
+    """Finite exponents and quoted text resembling special numbers are ordinary JSON."""
+    report = tmp_path / "semgrep.json"
+    report.write_text('{"results":[],"metadata":[{"value":1e30},{"value":"NaN"}]}')
+    assert load_json(report).data == {
+        "results": [],
+        "metadata": [{"value": 1e30}, {"value": "NaN"}],
+    }

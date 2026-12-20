@@ -42,6 +42,7 @@ output directory per attempt and a trusted parent controlled by the caller.
 | --- | --- | --- |
 | COV-001 | An unexpected status with readable JSON cannot pass strict mode | `tests/test_verify.py::test_installed_warden_rejects_an_error_report_from_a_failed_process` |
 | GATE-001 | Findings win while missing coverage remains visible | `tests/test_cli.py::test_a_failed_scanner_keeps_blocking_findings_and_incomplete_coverage` |
+| DATA-002 | Duplicate JSON keys cannot silently replace findings before aggregation | `tests/test_cli.py::test_duplicate_report_keys_cannot_erase_findings_during_tidying` |
 | IO-001 | Concurrent callers cannot reserve the same isolated destination | `tests/test_cli.py::test_private_output_is_exclusive_and_never_touches_the_source` |
 | IO-002 | Oversized reports fail the audit even in advisory mode | `tests/test_cli.py::test_an_oversized_report_fails_after_the_remaining_scanners_run` |
 | SCAN-001 | Gitleaks redacts working-file matches and preserves the gate after exclusions | `tests/test_scanner_flags.py::test_gitleaks_scans_working_files_and_redacts_matches_before_aggregation` |

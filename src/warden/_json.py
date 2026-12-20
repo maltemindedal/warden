@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +34,37 @@ class JsonLimitError(ReportInputError):
     gives up on may hold findings, so this is raised rather than returned: a caller that does not
     expect it stops the audit, which fails closed, instead of passing without those findings.
     """
+
+
+class _AmbiguousJson(ValueError):
+    """The default decoder would drop a field or produce a non-finite float."""
+
+
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise _AmbiguousJson("a duplicate JSON key")
+    return fields
+
+
+def _finite_number(token: str) -> float:
+    number = float(token)
+    if not math.isfinite(number):
+        raise _AmbiguousJson("a non-finite JSON number")
+    return number
+
+
+def decode_json(text: str) -> object:
+    """Check both reports and rule bundles before any fields can be silently replaced."""
+    return cast(
+        object,
+        json.loads(
+            text,
+            object_pairs_hook=_unique_fields,
+            parse_constant=_finite_number,
+            parse_float=_finite_number,
+        ),
+    )
 
 
 def as_mapping(value: object) -> Mapping[str, object] | None:
@@ -98,8 +130,8 @@ def rewrite_report(path: Path, data: object, *, max_bytes: int) -> bool:
 def load_json(path: str | Path, *, max_bytes: int = DEFAULT_REPORT_BYTES) -> LoadedJson:
     """A file that is absent is not an error; one that is present but unreadable is.
 
-    Reports over the byte or parser limits raise `JsonLimitError`. Nonregular inputs raise
-    `ReportInputError` and failed lookups raise `fs.ProjectIOError`.
+    Reports over the byte or parser limits raise `JsonLimitError`. Ambiguous JSON and nonregular
+    inputs raise `ReportInputError` and failed lookups raise `fs.ProjectIOError`.
     """
     file_path = Path(path)
     match fs.read_text(
@@ -119,7 +151,9 @@ def load_json(path: str | Path, *, max_bytes: int = DEFAULT_REPORT_BYTES) -> Loa
             return LoadedJson(error=reason, found=True)
         case fs.Text(text):
             try:
-                return LoadedJson(data=cast(object, json.loads(text)), found=True)
+                return LoadedJson(data=decode_json(text), found=True)
+            except _AmbiguousJson as error:
+                raise ReportInputError(f"{file_path.name} contains {error}") from None
             except json.JSONDecodeError as error:
                 return LoadedJson(error=str(error), found=True)
             except (RecursionError, ValueError) as error:

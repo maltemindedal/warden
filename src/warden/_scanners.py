@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 import re
 import uuid
@@ -10,7 +9,7 @@ from pathlib import Path
 from typing import Final, LiteralString, assert_never
 
 from . import _fs as fs
-from ._json import as_mapping, get_string, iter_list_items
+from ._json import as_mapping, decode_json, get_string, iter_list_items
 from ._models import Finding
 from ._parsers import (
     parse_gitleaks,
@@ -146,17 +145,6 @@ def _build_trivy_command(request: ScanRequest) -> Command:
     return Command(args=args, cwd=request.project_root)
 
 
-def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    fields = dict(pairs)
-    if len(fields) != len(pairs):
-        raise ValueError("duplicate key")
-    return fields
-
-
-def _reject_nonfinite(value: str) -> None:
-    raise ValueError(f"{value} is not a JSON number")
-
-
 def semgrep_rules_problem(path: Path, project_root: Path) -> str | None:
     """Check the caller's resolved bundle before any scan. Semgrep checks rule syntax."""
     if path.is_relative_to(project_root) or path.suffix != ".json":
@@ -166,13 +154,9 @@ def semgrep_rules_problem(path: Path, project_root: Path) -> str | None:
     ):
         case fs.Text(text):
             try:
-                root = as_mapping(
-                    json.loads(
-                        text, object_pairs_hook=_unique_fields, parse_constant=_reject_nonfinite
-                    )
-                )
+                root = as_mapping(decode_json(text))
             except (ValueError, RecursionError):
-                return "expected JSON with unique keys within parser limits"
+                return "expected JSON with unique keys and finite numbers within parser limits"
         case fs.Absent():
             return "file does not exist"
         case fs.NotRegular():

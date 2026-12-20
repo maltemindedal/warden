@@ -1260,6 +1260,7 @@ def test_an_explicit_rule_bundle_replaces_auto_without_touching_the_other_scanne
         b'{"rules":[{}]}',
         b'{"rules":[{"id":"x"},{"id":"x"}]}',
         b'{"rules":[{"id":"x","metadata":NaN}]}',
+        b'{"rules":[{"id":"x","metadata":1e999}]}',
         b'{"rules":[{"id":"x"}],"rules":[]}',
         b'{"rules":[],"rules":[{"id":"x"}]}',
         b"[" * 12000 + b"]" * 12000,
@@ -1312,3 +1313,24 @@ def test_a_local_rules_request_cannot_be_ignored_or_controlled_by_the_checkout(
     assert "--semgrep-rules" in capsys.readouterr().err
     assert not runner.commands
     assert not (project / ".security_reports").exists()
+
+
+@pytest.mark.parametrize("extra", [[], ["--no-strict"]])
+def test_duplicate_report_keys_cannot_erase_findings_during_tidying(
+    tmp_path: Path, capsys: CaptureFixture[str], extra: list[str]
+) -> None:
+    """DATA-002. A second results array used to replace a High finding before aggregation."""
+    raw = (
+        '{"results":[{"path":"sample.py","extra":{"severity":"ERROR","message":"synthetic"}}],'
+        '"results":[]}'
+    )
+    runner = RecordingRunner(report_texts={**USABLE_REPORTS, "semgrep.json": raw})
+
+    assert _strict(tmp_path, runner, *extra) == 1
+
+    captured = capsys.readouterr()
+    assert "semgrep.json contains a duplicate JSON key" in captured.err
+    assert "PASS" not in captured.out
+    assert len(runner.commands) == 3
+    assert (tmp_path / ".security_reports/semgrep.json").read_bytes() == raw.encode()
+    assert not (tmp_path / "security_audit.json").exists()
