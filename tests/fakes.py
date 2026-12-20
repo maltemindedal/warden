@@ -26,6 +26,7 @@ class RecordingRunner:
 
     returncode: int | None = 0
     warning: str | None = None
+    returncodes: dict[str, int] = field(default_factory=dict[str, int])
     report_text: str | None = None
     report_texts: dict[str, str] = field(default_factory=dict[str, str])
     """What to write for a given report file name, instead of `report_text`."""
@@ -53,7 +54,9 @@ class RecordingRunner:
         if text is not None:
             self._write_report(command, text)
         return CommandResult(
-            returncode=self.returncode, warning=self.warning, timed_out=self.timed_out
+            returncode=self.returncodes.get(self._report_name(command), self.returncode),
+            warning=self.warning,
+            timed_out=self.timed_out,
         )
 
     @staticmethod

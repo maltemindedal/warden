@@ -169,3 +169,47 @@ def test_a_skipped_image_flag_check_fails_the_verifier(tmp_path: Path) -> None:
     assert run.returncode == 1, run.stdout + run.stderr
     assert "missing trivy" in run.stdout
     assert "RESULT: FAIL" in run.stdout
+
+
+def test_installed_warden_rejects_an_error_report_from_a_failed_process(tmp_path: Path) -> None:
+    """COV-001. A real child process can leave valid JSON after a configuration error."""
+    project = tmp_path / "source"
+    project.mkdir()
+    (project / ".warden.yaml").write_text(
+        "tools:\n  trivy: false\n  gitleaks: false\n  zap: false\n"
+    )
+    _stub(tmp_path, "probe", "exit 0")
+    skip_unless_executable(tmp_path / "probe")
+    _stub(
+        tmp_path,
+        "semgrep",
+        """echo '{"results":[],"errors":[{"level":"error","code":7}]}' > "$5"
+exit 7""",
+    )
+    output = tmp_path / "result"
+    completed = subprocess.run(
+        [
+            str(Path(sys.executable).with_name("warden")),
+            "--project-root",
+            str(project),
+            "--output-dir",
+            str(output),
+            "--report-version",
+            "2",
+            "--dast",
+            "disabled",
+        ],
+        env={"PATH": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert completed.returncode == 3, completed.stderr
+    assert "PASS:" not in completed.stdout
+    report = json.loads((output / "security_audit.json").read_text())
+    assert report["coverage"]["exit_code"] == 3
+    assert report["coverage"]["complete"] is False
+    assert report["coverage"]["outcomes"] == {
+        "Semgrep": {"returncode": 7, "accepted": False, "valid_report": False}
+    }

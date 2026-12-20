@@ -56,6 +56,7 @@ jobs:
 
   scan:
     needs: quality
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -66,10 +67,16 @@ jobs:
         with:
           persist-credentials: false
 
-      # Strict by default, so a scanner that breaks fails this job instead of leaving a warning and PASS.
+      # Exercise all static tools regardless of project-level Warden overrides.
+      - name: Write the self-scan policy outside the checkout
+        id: policy
+        run: echo "path=$(mktemp "$RUNNER_TEMP/warden-policy.XXXXXXXX")" >> "$GITHUB_OUTPUT"
+
       - name: Warden scan
+        id: audit
         uses: ./
         with:
+          config: ${{ steps.policy.outputs.path }}
           url: ${{ inputs.url }}
 
       - name: Set up uv
@@ -86,10 +93,11 @@ jobs:
       - name: Scanner flags exist in the pinned tools
         env:
           UV_LOCKED: "1"
+          IMAGE: ${{ steps.audit.outputs.image-id }}
         run: |
           tools="$RUNNER_TEMP/warden-tools"
           mkdir -p "$tools"
-          container="$(docker create warden:action)"
+          container="$(docker create "$IMAGE")"
           docker cp "$container:/usr/local/bin/trivy" "$tools/trivy"
           docker cp "$container:/usr/local/bin/gitleaks" "$tools/gitleaks"
           docker rm "$container"

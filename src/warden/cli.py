@@ -2,15 +2,15 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 from . import _fs as fs
 from . import _out as out
 from . import aggregate, config, tooling
 from ._json import JsonLimitError
-from ._models import CliOptions, ResolvedConfig
+from ._models import CliOptions, ResolvedConfig, ScannerOutcome
 from ._scanners import SCANNERS, Scanner, rewrite_zap_target, url_problem
-from ._summary import print_summary
+from ._summary import judge, print_summary
 
 _MAX_TIMEOUT_SECONDS = 4_294_967
 """Windows takes a timeout in milliseconds as an unsigned 32-bit number, so nothing larger works."""
@@ -67,6 +67,24 @@ def _parse_args(argv: list[str] | None = None) -> CliOptions:
         metavar="SECONDS",
         help="Stop any single scanner that runs longer than this (default: no limit)",
     )
+    parser.add_argument(
+        "--report-version",
+        type=int,
+        choices=(1, 2),
+        default=1,
+        help="Include execution and coverage evidence in version 2",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=out.path_argument,
+        help="Create a new private report directory outside the project",
+    )
+    parser.add_argument(
+        "--dast",
+        choices=("auto", "disabled", "required"),
+        default="auto",
+        help="Allow a configured target, forbid active scans, or require one",
+    )
     namespace = parser.parse_args(argv)
     timeout = cast(float | None, namespace.timeout)
     if timeout is not None and not 0 < timeout <= _MAX_TIMEOUT_SECONDS:  # also rejects nan, inf
@@ -77,38 +95,42 @@ def _parse_args(argv: list[str] | None = None) -> CliOptions:
             parser.error(f"--project-root {project_root} is not an existing directory")
     except fs.ProjectIOError as error:
         parser.error(f"--project-root {project_root} cannot be looked up: {error.reason}")
+    output_dir = cast(Path | None, namespace.output_dir)
+    if output_dir is not None and output_dir.is_relative_to(project_root):
+        parser.error("--output-dir must be outside the project")
     return CliOptions(
         project_root=project_root,
         cli_url=cast(str, namespace.url),
         config_path=cast(Path | None, namespace.config),
         timeout=timeout,
         strict=cast(bool, namespace.strict),
+        report_version=cast(int, namespace.report_version),
+        output_dir=output_dir,
+        dast=cast(Literal["auto", "disabled", "required"], namespace.dast),
     )
 
 
 def _incomplete(
-    attempted: tuple[str, ...],
-    tools_run: list[str],
+    outcomes: dict[str, ScannerOutcome],
     skipped_for_url: tuple[str, ...],
     unread_config: str | None,
 ) -> str | None:
-    """What strict mode holds against the run, or `None` if every scanner that was asked for ran.
-
-    A scanner that was started counts as run exactly when the report lists it in `tools_run`, so
-    the gate cannot pass on a report the aggregator did not read. A config file that is there and
-    was not read counts too: a `target_url` in it asks for a scanner that then never starts, and
-    without the file nothing can tell that run from one where no URL was asked for.
-    """
+    """Report a coverage gap independently of findings and the strict opt-out."""
     if unread_config is not None:
         return (
             f"{unread_config} was not read, so what it asks for (a DAST target_url, say) "
             f"was not scanned and the scan is incomplete; {_OPT_OUT}"
         )
-    missing = [*(label for label in attempted if label not in tools_run), *skipped_for_url]
+    missing = [
+        label
+        for label, item in outcomes.items()
+        if not item["accepted"] or not item["valid_report"]
+    ]
+    missing.extend(skipped_for_url)
     if missing:
         names = ", ".join(missing)
         return f"{names} did not produce a usable report, so the scan is incomplete; {_OPT_OUT}"
-    if not attempted:
+    if not outcomes:
         return f"no scanner ran, so the scan is incomplete; {_OPT_OUT}"
     return None
 
@@ -123,7 +145,7 @@ def _print_status(result: tooling.ToolRunResult) -> None:
     if result.returncode is None and result.warning is not None:
         out.say(f"   -> Warning: {result.warning}")
         return
-    if result.succeeded or result.report_written:
+    if result.succeeded:
         out.say("   -> Done.")
         return
     if result.warning is not None:
@@ -167,10 +189,10 @@ def _run_enabled_tools(
     resolved: ResolvedConfig,
     runner: tooling.CommandRunner,
     timeout: float | None,
-) -> tuple[str, ...]:
-    """Run each enabled scanner in turn; return the labels of those that were started."""
+) -> list[tooling.ToolRunResult]:
+    """Keep process outcomes until the corresponding reports have been parsed."""
     total = len(SCANNERS)
-    attempted: list[str] = []
+    attempted: list[tooling.ToolRunResult] = []
 
     out.say()
     for step, scanner in enumerate(SCANNERS, start=1):
@@ -193,8 +215,8 @@ def _run_enabled_tools(
         )
         result = tooling.run_scanner(scanner, request, runner, timeout=timeout)
         _print_result(result)
-        attempted.append(scanner.label)
-    return tuple(attempted)
+        attempted.append(result)
+    return attempted
 
 
 def run_audit(options: CliOptions, *, runner: tooling.CommandRunner) -> int:
@@ -203,10 +225,15 @@ def run_audit(options: CliOptions, *, runner: tooling.CommandRunner) -> int:
         cli_url=options.cli_url,
         config_path=options.config_path,
     )
-    output = fs.owned_file(options.project_root / "security_audit.json")
+    destination = options.output_dir if options.output_dir is not None else options.project_root
+    output = fs.owned_file(destination / "security_audit.json")
     output_file = output.path
     try:
-        report_dir = tooling.prepare_report_dir(options.project_root)
+        if options.output_dir is None:
+            report_dir = tooling.prepare_report_dir(destination)
+        else:
+            fs.fresh_dir(destination)
+            report_dir = fs.owned_dir(destination / ".security_reports")
         # A symlink or named pipe the project put at the name goes now, before any scanner runs.
         output.make_way()
     except fs.ProjectIOError as error:
@@ -217,7 +244,14 @@ def run_audit(options: CliOptions, *, runner: tooling.CommandRunner) -> int:
     for warning in resolved.warnings:
         out.say(f"Warning: {warning}")
     skipped_for_url: tuple[str, ...] = ()
-    if resolved.url:
+    if options.dast == "required" and not resolved.url:
+        skipped_for_url = tuple(scanner.label for scanner in SCANNERS if scanner.requires_url)
+        out.say("Warning: DAST is required but no target is enabled.")
+    elif options.dast == "disabled" and resolved.url:
+        skipped_for_url = _url_scanners(resolved)
+        out.say("Warning: a target was requested but DAST is disabled.")
+        resolved = replace(resolved, url="")
+    elif resolved.url:
         problem = url_problem(resolved.url)
         if problem is None:
             out.say(f"   DAST URL: {resolved.url}")
@@ -237,35 +271,50 @@ def run_audit(options: CliOptions, *, runner: tooling.CommandRunner) -> int:
     out.say()
     out.say("[*] Generating Final Report...")
     try:
-        verdict, tools_run = aggregate.generate_report(report_dir=report_dir, output_file=output)
+        collected = aggregate.collect(report_dir)
+        verdict = judge(collected.findings)
+        outcomes: dict[str, ScannerOutcome] = {
+            run.scanner.label: {
+                "returncode": run.returncode,
+                "accepted": run.succeeded,
+                "valid_report": run.scanner.label in collected.valid_reports,
+            }
+            for run in attempted
+        }
+        for label in collected.report["summary"]["tools_run"]:
+            if label not in collected.valid_reports:
+                out.say(f"Warning: {label} reported errors or malformed records.")
+        gap = _incomplete(outcomes, skipped_for_url, resolved.unread_config)
+        incomplete = gap if options.strict else None
+        status = 1 if verdict.failed else EXIT_INCOMPLETE if incomplete is not None else 0
+        if options.report_version == 2:
+            collected.report["schema_version"] = 2
+            collected.report["coverage"] = {
+                "complete": gap is None,
+                "strict": options.strict,
+                "exit_code": status,
+                "unread_config": resolved.unread_config is not None,
+                "refused_targets": list(skipped_for_url),
+                "outcomes": outcomes,
+            }
+        aggregate.write_report(output, collected.report)
     except fs.ProjectIOError as error:
         return out.error("warden", f"cannot read the reports or write {output_file.name}: {error}")
     except JsonLimitError as error:
         return out.error("warden", f"{error}, {aggregate.FAILS_CLOSED}")
-    incomplete = (
-        _incomplete(attempted, tools_run, skipped_for_url, resolved.unread_config)
-        if options.strict
-        else None
-    )
     print_summary(verdict=verdict, output_file=output_file, incomplete=incomplete is not None)
     if incomplete is not None:
         out.say()
         out.say(f"STRICT: {incomplete}")
-    if verdict.failed:
-        out.say()
-        out.say("AUDIT FAILED!")
-        out.say(f"Report saved to: {output_file}")
-        return 1
-    if incomplete is not None:
-        out.say()
-        out.say("AUDIT INCOMPLETE!")
-        out.say(f"Report saved to: {output_file}")
-        return EXIT_INCOMPLETE
-
     out.say()
-    out.say("AUDIT COMPLETE!")
+    if verdict.failed:
+        out.say("AUDIT FAILED!")
+    elif incomplete is not None:
+        out.say("AUDIT INCOMPLETE!")
+    else:
+        out.say("AUDIT COMPLETE!")
     out.say(f"Report saved to: {output_file}")
-    return 0
+    return status
 
 
 @out.entry_point("warden")

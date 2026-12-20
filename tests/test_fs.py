@@ -424,3 +424,24 @@ def test_is_dir_fails_rather_than_call_a_path_it_cannot_look_up_not_a_directory(
     with pytest.raises(fs.ProjectIOError) as raised:
         fs.is_dir(tmp_path / ("a" * 300))
     assert raised.value.reason == os.strerror(errno.ENAMETOOLONG)
+
+
+def test_an_oversized_ignore_file_is_left_untouched(tmp_path: Path) -> None:
+    """The project's optional ignore file must not cause an unlimited read."""
+    path = tmp_path / ".gitignore"
+    original = b"x" * (1024 * 1024 + 1)
+    path.write_bytes(original)
+    assert isinstance(fs.append_line(path, ".security_reports/"), fs.Unreadable)
+    assert path.read_bytes() == original
+
+
+def test_publishing_an_owned_report_replaces_the_directory_entry(tmp_path: Path) -> None:
+    """An existing hard link must never cause another file to be truncated."""
+    previous = tmp_path / "prior"
+    previous.write_text("unchanged")
+    output = tmp_path / "security_audit.json"
+    output.hardlink_to(previous)
+    fs.owned_file(output).write("{}")
+    assert previous.read_text() == "unchanged"
+    assert output.read_text() == "{}"
+    assert set(tmp_path.iterdir()) == {previous, output}

@@ -17,12 +17,16 @@ flowchart LR
     semgrep --> reports
     gitleaks --> reports
     zap --> reports
-    reports --> agg[Aggregator]
-    agg --> json["security_audit.json"]
-    agg --> exit([Exit code])
+    reports --> agg[Findings and report validation]
+    agg --> gate[Gate decision]
+    cli -->|process outcomes and required targets| gate
+    gate --> json["security_audit.json"]
+    gate --> exit([Exit code])
 ```
 
-The three static scanners run as subprocesses against the filesystem. ZAP is
+The three static scanners run as subprocesses against the filesystem.
+Semgrep can also be found in the Warden interpreter's scripts directory
+when the invoking shell lacks a Semgrep command. ZAP is
 different: it is a container launched through the Docker daemon, and it needs a
 running application rather than source files.
 
@@ -100,43 +104,37 @@ Those parts moved to separate modules when they began changing independently.
    present and merges it with CLI arguments. A missing or
    unparsable file yields defaults, and so does a `.warden.yaml` in the project
    that is not a regular file (a named pipe, say) or is a symbolic link.
-2. **Prepare the report directory.** `.security_reports/` is created in the
-   project root, and appended to `.gitignore` if that file exists and does not
-   already list it (best effort: a `.gitignore` that cannot be read, written or
-   is not text produces a warning, not a failure). Any report left by a previous
-   run is deleted, so a tool that is now disabled or that crashes cannot
-   contribute stale findings. A symlink
-   (or, for the report, a named pipe) at any of these paths is replaced or left
-   alone, never followed, because the project being scanned is not trusted.
+2. **Prepare the report directory.** By default Warden creates
+   `.security_reports/` under the project and removes previous scanner reports.
+   It adds the directory to an existing regular `.gitignore` up to 1 MiB,
+   best effort. Never share this output location between concurrent runs.
+   With `--output-dir`, Warden reserves a new private directory outside the
+   project and skips the ignore-file edit. The Action uses this mode with a
+   read-only checkout. The aggregate is published by atomic replacement.
 3. **Run each enabled tool.** Each writes its native JSON into the report
    directory. Gitleaks has no flag for skipping paths, so `tooling` then drops
    the findings under `exclude_dirs` from its report. A tool that is missing or
    fails produces a warning; the sequence continues regardless.
 4. **Aggregate.** Each report file that exists is parsed into a common `Finding`
    record and severities are normalised onto one scale.
-5. **Report and exit.** Findings are sorted by severity, written to
-   `security_audit.json`, judged into a verdict, and summarised as a table. The
-   verdict becomes the exit code.
+5. **Report and exit.** The CLI joins scanner outcomes with validated
+   reports, decides the gate and writes the sorted aggregate. Version 2
+   includes coverage even when findings take precedence or strict is off.
 
-The stages communicate through files on disk, not in memory. That is why
-`warden-aggregate` can run standalone against a directory of reports that some
-other process produced.
+The live scan retains process outcomes in memory. `warden-aggregate` reads
+only the saved files and judges their findings without claiming coverage.
 
 ## Design notes
 
 ### A failed scanner does not abort the run, but fails it
 
-A scanner that is missing or crashes does not abort the run. This allows Warden to
-return results from the scanners that completed. `tools_run` records which scanners
-left a usable report: one of the shape its parser reads, which
-`Scanner.reads_report` decides. After the verdict, `cli` holds against the run every
-scanner it started that `tools_run` leaves out, and exits `3` unless a finding
-already made it `1`. This strict check is the default because an opt-in one let a
-run with no scanner on `PATH` print `PASS`; `--no-strict` turns it off, and then a
-green build does not prove every scanner ran.
-`aggregate.generate_report` returns `tools_run` beside the verdict for this, so
-the gate takes its answer from the one read that also feeds the report, and the
-two cannot disagree about which scanners ran.
+A scanner failure leaves the remaining tools free to run. The CLI keeps
+each `ToolRunResult`. `aggregate.collect` parses and validates the same data,
+preserving findings even if execution failed. The registry declares the
+accepted statuses and report validator for each tool. The CLI requires both
+for complete coverage. `tools_run` remains a list of readable report shapes
+for existing consumers. A High or Critical finding gives exit 1 even when
+coverage is incomplete. Otherwise strict mode gives 3 for incomplete coverage.
 
 Warden handles an unreadable report the same way. This can happen when a tool
 crashes while writing the file. `load_json` returns a `LoadedJson` containing
@@ -238,7 +236,8 @@ Second, when Warden is *itself* containerised, the report path it wants to
 mount is a path inside its own container, which the host's Docker daemon cannot
 resolve. The `WARDEN_HOST_REPORT_DIR`, `WARDEN_HOST_WORKSPACE`, and
 `GITHUB_WORKSPACE` environment variables exist to supply the host path instead.
-This is the reason the GitHub Action passes `GITHUB_WORKSPACE` through.
+The GitHub Action passes `GITHUB_WORKSPACE` for config protection and sets
+`WARDEN_HOST_REPORT_DIR` to its fresh host location for authorized active jobs.
 
 ZAP's record sits in the registry with the other three. Its command takes a
 target URL instead of a project root and uses the report directory as its
@@ -261,6 +260,27 @@ project's own `.git/config`.
 and delegate to the installed CLI, preferring `uv run` and falling back to
 `python -m warden`. They exist so the tool is runnable from a plain checkout
 without installation. They add no behaviour of their own.
+
+## Trust boundaries in CI
+
+The composite Action builds an image, runs it by ID and mounts the checkout
+read-only. A different private directory holds each attempt's evidence.
+Only explicit DAST inputs grant access to the Docker socket. That grant
+also gives the container control over the host daemon. Treat the whole
+job as privileged if it uses DAST.
+
+```mermaid
+flowchart LR
+    policy[Caller policy] --> job[Action]
+    tree[Read-only checkout] --> scan[Warden image]
+    job --> scan
+    job -->|authorized active runs only| daemon[Docker daemon]
+    scan --> files[Private run directory]
+    files -->|opt-in aggregate only| upload[Artifact]
+```
+
+See the [scan integrity decision](scan-integrity.md) for the contract and
+the controls an operator must supply before relying on an untrusted PR gate.
 
 ## Current limitations
 

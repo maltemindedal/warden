@@ -32,6 +32,7 @@ def test_a_label_that_would_not_survive_lowercasing_is_rejected() -> None:
             category="ZAP",
             summary_order=9,
             parser=parse_zap,
+            valid_report=ZAP.valid_report,
             build_command=ZAP.build_command,
             accepted_returncodes=frozenset({0}),
         )
@@ -84,12 +85,7 @@ def test_no_parser_names_its_own_tool() -> None:
 
 
 def test_each_scanner_reads_the_shape_of_its_own_fixture_report() -> None:
-    """`tools_run`, and `--strict` through it, judge a report by `Scanner.reads_report`, while
-    the parser walks it on its own.
-
-    A report the parser takes findings from must count as a usable one, or a run that worked
-    would be held against the build: the record's `report_is_array` has to agree with the parser.
-    """
+    """Each native fixture must satisfy the envelope, record and finding checks."""
     for scanner in SCANNERS:
         raw_report: object = json.loads(
             (FIXTURE_DIR / scanner.report_file).read_text(encoding="utf-8")
@@ -98,6 +94,7 @@ def test_each_scanner_reads_the_shape_of_its_own_fixture_report() -> None:
 
         assert scanner.parse(raw_report)
         assert scanner.reads_report(raw_report)
+        assert scanner.valid_report(raw_report)
         assert not scanner.reads_report(other_shape)
         assert not scanner.reads_report(None)
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Literal, TypedDict, cast, get_args
+from typing import Final, Literal, NotRequired, TypedDict, cast, get_args
 
 Severity = Literal["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO", "UNKNOWN"]
 
@@ -31,7 +31,24 @@ class ReportSummaryDict(TypedDict):
     tools_run: list[str]
 
 
+class ScannerOutcome(TypedDict):
+    returncode: int | None
+    accepted: bool
+    valid_report: bool
+
+
+class Coverage(TypedDict):
+    complete: bool
+    strict: bool
+    exit_code: int
+    unread_config: bool
+    refused_targets: list[str]
+    outcomes: dict[str, ScannerOutcome]
+
+
 class AggregateReportDict(TypedDict):
+    schema_version: NotRequired[Literal[2]]
+    coverage: NotRequired[Coverage]
     summary: ReportSummaryDict
     findings: list[FindingDict]
 
@@ -74,6 +91,9 @@ class CliOptions:
     config_path: Path | None = None
     timeout: float | None = None
     strict: bool = True
+    report_version: int = 1
+    output_dir: Path | None = None
+    dast: Literal["auto", "disabled", "required"] = "auto"
 
 
 @dataclass(slots=True, frozen=True)

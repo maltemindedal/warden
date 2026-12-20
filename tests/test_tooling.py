@@ -86,7 +86,9 @@ def test_trivy_joins_its_exclude_dirs_with_commas(tmp_path: Path) -> None:
     assert runner.commands[0].args[-2:] == ["--skip-dirs", "build,node_modules"]
 
 
-def test_semgrep_builds_its_command_line(tmp_path: Path) -> None:
+def test_semgrep_builds_its_command_line(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    """Check argv when Semgrep is already discoverable, including unactivated test runs."""
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent))
     runner = RecordingRunner()
 
     _run(SEMGREP, tmp_path, runner)
@@ -546,12 +548,16 @@ def test_semgrep_accepts_a_run_that_found_something(tmp_path: Path) -> None:
     assert _run(SEMGREP, tmp_path, runner).succeeded
 
 
-def test_the_other_scanners_accept_only_a_clean_exit(tmp_path: Path) -> None:
+def test_only_the_alert_statuses_are_accepted_for_zap(tmp_path: Path) -> None:
+    """An operational failure must stay distinct from a ZAP alert."""
     runner = RecordingRunner(returncode=1)
 
     assert not _run(TRIVY, tmp_path, runner).succeeded
     assert not _run(GITLEAKS, tmp_path, runner).succeeded
-    assert not _run(ZAP, tmp_path, runner, url="http://example.test").succeeded
+    assert _run(ZAP, tmp_path, runner, url="http://example.test").succeeded
+    assert not _run(
+        ZAP, tmp_path, RecordingRunner(returncode=3), url="http://example.test"
+    ).succeeded
 
 
 def test_a_report_is_pretty_printed_after_the_scanner_writes_it(tmp_path: Path) -> None:
@@ -575,8 +581,7 @@ def test_a_report_that_is_not_json_is_left_alone(tmp_path: Path) -> None:
 def test_a_run_records_whether_it_left_a_report(
     tmp_path: Path, report_text: str | None, written: bool
 ) -> None:
-    """The CLI prints "Done." for a scanner that left a report, whatever the report holds: whether
-    that report counts is the aggregator's call, in `tools_run`."""
+    """Existence is independent of parsing and execution success."""
     result = _run(TRIVY, tmp_path, RecordingRunner(report_text=report_text))
 
     assert result.report_written is written
@@ -896,3 +901,16 @@ def test_an_interrupt_while_waiting_for_a_scanner_to_stop_still_kills_it(
         tooling._stop(process)  # pyright: ignore[reportPrivateUsage]
 
     assert process.poll() is not None
+
+
+def test_semgrep_is_available_in_the_tool_environment_without_activation(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """uv tool install exposes only Warden's own console scripts on the caller's PATH."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    runner = RecordingRunner()
+    _run(SEMGREP, tmp_path, runner)
+    executable = Path(runner.commands[0].args[0])
+    assert executable.is_absolute()
+    assert executable.stem == "semgrep"
+    assert executable.is_file()

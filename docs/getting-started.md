@@ -13,7 +13,7 @@ one report with one exit code:
 | --- | --- |
 | Trivy | Vulnerable dependencies |
 | Semgrep | Insecure code patterns (SAST) |
-| Gitleaks | Committed secrets |
+| Gitleaks | Secrets in the working tree (no Git history) |
 | OWASP ZAP | Optional DAST for vulnerabilities in a *running* web app |
 
 The first three read your files. ZAP needs the URL of a running application, so
@@ -27,7 +27,9 @@ it only runs when you give it one.
 - **Git**, to clone the repository.
 
 You do not need to install Trivy, Semgrep, or Gitleaks yourself. The installer
-handles Trivy and Gitleaks; Semgrep arrives as a Python dependency. A Trivy you
+handles Trivy and Gitleaks; Semgrep arrives as a Python dependency.
+Warden looks for Semgrep on `PATH` first and falls back to the scripts
+directory of its own Python environment, including an isolated uv tool install. A Trivy you
 install yourself must be 0.37 or newer.
 
 ## Step 1: Install
@@ -76,6 +78,9 @@ You should see:
 
 ```
 usage: warden [-h] [-u URL] [--project-root PROJECT_ROOT] [--config CONFIG]
+              [--strict] [--no-strict] [--timeout SECONDS]
+              [--report-version {1,2}] [--output-dir OUTPUT_DIR]
+              [--dast {auto,disabled,required}]
 
 Run the Warden security audit.
 ```
@@ -146,7 +151,7 @@ Two things to understand about this output:
 Full details are in `security_audit.json` next to your project, and each tool's
 raw output is in `.security_reports/`. If your project has a `.gitignore`, Warden adds
 `.security_reports/` to it automatically so those files are not committed. If it
-cannot (an unwritable or non-text `.gitignore`) it warns and carries on; add the line
+cannot (an unwritable, non-text or over-1-MiB `.gitignore`) it warns and carries on; add the line
 yourself. Without a `.gitignore` it creates none.
 
 ## Step 5: Add a DAST scan (optional)
