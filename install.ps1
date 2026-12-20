@@ -66,7 +66,9 @@ if (!(Get-Command gitleaks -ErrorAction SilentlyContinue)) {
 
 Write-Host "[*] Installing Warden with uv..."
 uv python install 3.11
-uv tool install --force --python 3.11 -e $PSScriptRoot
+$Overrides = Join-Path $PSScriptRoot "uv-tool-overrides.txt"
+uv tool install --force --python 3.11 --overrides $Overrides -e $PSScriptRoot
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $CurrentPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if ($CurrentPath -notlike "*$UvBinPath*") {

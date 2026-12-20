@@ -97,9 +97,9 @@ uv add <package>
 uv add --dev <package>
 ```
 
-One constraint in `[tool.uv]` is deliberate and will affect you:
+Two dependency overrides in `[tool.uv]` affect resolution:
 
-- `override-dependencies = ["mcp>=1.28.1,<2"]` replaces Semgrep's own `mcp`
+- `mcp>=1.28.1,<2` replaces Semgrep's own `mcp`
   requirement. Warden does not import `mcp`. Semgrep 1.146.0 through 1.172.0
   require `mcp==1.23.3`. Semgrep 1.173.0 through 1.189.0 require `mcp==1.29.0`.
   `uv.lock` locks Semgrep at 1.189.0 and `mcp` at 1.30.0. The sdist for that
@@ -108,6 +108,14 @@ One constraint in `[tool.uv]` is deliberate and will affect you:
   `semgrep` fails at startup on a 2.x resolve.
   To put `mcp` back on Semgrep's requirement, run
   `uv lock --upgrade-package mcp==1.29.0`.
+
+- `wcmatch>=11.2,<12` addresses [GHSA-53pm-wgxf-c6qf](https://github.com/advisories/GHSA-53pm-wgxf-c6qf).
+  Semgrep declares `wcmatch~=8.3`, so dependency checkers may flag this
+  deliberate mismatch. Keep the range in `uv-tool-overrides.txt` in sync.
+  The native installers pass it explicitly because `uv tool install`
+  resolves separately. Exercise both included and excluded paths with
+  real Semgrep before changing the range. Remove both overrides for
+  wcmatch once Semgrep permits the fix and both installs resolve safely.
 
 Commit `uv.lock` alongside any change to `pyproject.toml` that affects resolution:
 dependency bounds, `requires-python`, the project version or `[tool.uv]`

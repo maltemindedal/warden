@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -238,7 +239,18 @@ def test_the_native_installer_reaches_uv_without_docker(
     )
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert "uv\ntool\ninstall\n" in log.read_text(encoding="utf-8")
+    calls = log.read_text(encoding="utf-8")
+    assert "uv\ntool\ninstall\n" in calls
+    assert f"\n--overrides\n{REPO_ROOT / 'uv-tool-overrides.txt'}\n" in calls
+
+
+def test_native_and_locked_installs_require_the_patched_matcher() -> None:
+    """uv tool install ignores project overrides, so both resolvers need the security floor."""
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    native = (REPO_ROOT / "uv-tool-overrides.txt").read_text(encoding="utf-8")
+    requirement = "wcmatch>=11.2,<12"
+    assert requirement in project["tool"]["uv"]["override-dependencies"]
+    assert requirement in native.splitlines()
 
 
 def test_install_sh_on_darwin_x86_64_exits_before_any_check_download_or_install(
