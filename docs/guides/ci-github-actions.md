@@ -27,15 +27,17 @@ version 2 report's `coverage` object for execution evidence.
 `.github/workflows/ci.yml` runs on pushes to `main`, on pull requests, and on
 manual dispatch. It has two jobs:
 
-- `quality` runs formatting, linting, type checking, and tests. See
+- `quality` runs formatting, linting, type checking and tests, then checks
+  all three installed commands against offline fixtures. See
   [Contributing](../../CONTRIBUTING.md).
 - `scan` runs Warden on this repository via the local action after `quality`
   passes. It uses an empty external config so the checkout cannot change
   Warden's tool selection, sets a 45-minute job timeout and checks the
   scanner flags against binaries copied from the exact image ID it ran.
   Synthetic scans check Gitleaks redaction and exclusions, and verify
-  that Semgrep applies a local rule with metrics off. The Action's
-  self-scan still uses registry-selected Semgrep rules.
+  that Semgrep applies a local rule with metrics off. The installed CLI
+  must also find its private Semgrep when the system `PATH` lacks it.
+  The Action's self-scan still uses registry-selected Semgrep rules.
   The candidate workflow and scanner-native settings are still under review.
   This self-test alone cannot enforce an independently trusted policy.
 

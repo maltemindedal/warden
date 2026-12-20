@@ -4,6 +4,7 @@ import io
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -574,3 +575,9 @@ def test_a_failed_extraction_is_a_failed_install_so_the_warning_is_printed(
     assert completed.returncode != 0
     assert not (bin_dir / tool).exists()
     assert not Path(tar_args[tar_args.index("-f") + 1]).exists()
+
+
+@pytest.mark.parametrize("script", ["install.sh", "bin/warden", "bin/warden.sh"])
+def test_the_installer_and_shell_launchers_keep_the_executable_bit(script: str) -> None:
+    """Invoking a script through bash can hide a lost executable bit in the checkout."""
+    assert (REPO_ROOT / script).stat().st_mode & stat.S_IXUSR

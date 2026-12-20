@@ -10,14 +10,14 @@ Warden runs Trivy, Semgrep, Gitleaks and optional OWASP ZAP over a project, merg
 - Pre-PR gate, CI's `quality` job in order. `uv lock --check` stands in for CI's `UV_LOCKED=1`, which fails on a `uv.lock` that drifted from `pyproject.toml` where a local `uv run` relocks silently:
 
   ```bash
-  uv lock --check && uv run ruff format --check . && uv run ruff check . && uv run ty check && uv run pytest
+  uv lock --check && uv run ruff format --check . && uv run ruff check . && uv run ty check && uv run pytest && .agents/skills/verify-warden/scripts/verify.sh offline
   ```
 
 - One test: `uv run pytest tests/test_scanners.py::test_registry_holds_the_documented_scanners_in_report_order`, or by keyword: `uv run pytest -k gitleaks`
 - Linux replay of the gate (Docker, about 25 s, expect exactly 6 skips: the Windows backslash test, the PowerShell installer test (no pwsh), the Gitleaks integration test and the flag checks for Trivy, Gitleaks and Docker, which the image lacks). Off Linux, `tests/test_action.py` and the `sha256sum` tests in `tests/test_install.py` skip while CI runs them, so run this after touching `action.yml` or `install.sh`:
 
   ```bash
-  docker run --rm -v "$PWD:/src:ro" -e UV_LOCKED=1 ghcr.io/astral-sh/uv:python3.11-trixie-slim bash -c 'mkdir /w && tar -C /src --exclude=./.venv -cf - . | tar -C /w -xf - && cd /w && uv sync --locked -q && uv run ruff format --check . && uv run ruff check . && uv run ty check && uv run pytest -q'
+  docker run --rm -v "$PWD:/src:ro" -e UV_LOCKED=1 ghcr.io/astral-sh/uv:python3.11-trixie-slim bash -c 'mkdir /w && tar -C /src --exclude=./.venv -cf - . | tar -C /w -xf - && cd /w && uv sync --locked -q && uv run ruff format --check . && uv run ruff check . && uv run ty check && uv run pytest -q && .agents/skills/verify-warden/scripts/verify.sh offline'
   ```
 
   For repeated replays of a trusted checkout, run `cache=$(docker volume create)` once. In the same shell, add `-v "${cache:?}:/uv-cache" -e UV_CACHE_DIR=/uv-cache -e UV_LINK_MODE=copy` after `docker run --rm` above. Each container gets a fresh install and test directory. Only uv's cache persists. Tests can write to that volume, so never mount it for untrusted code or a Warden scan. After the last replay, run `docker volume rm "${cache:?}"`.
@@ -86,13 +86,14 @@ When a reviewer corrects an agent, fix the mistake and add its rule here. A rule
 | POLICY-001. Validate an explicit Action policy before launching scanners or writing output, even in advisory mode | `tests/test_action.py`, `tests/test_cli.py` |
 | AUTH-001. Static Action runs have no daemon socket. A policy conflict makes coverage incomplete | `tests/test_action.py`, `tests/test_cli.py` |
 | Reference docs match the code | `tests/test_docs.py` |
+| The installed `warden` finds its private Semgrep when `PATH` lacks it | `tests/test_scanner_flags.py` with the installed command on POSIX |
 | The uv pin matches in the `Dockerfile` and both installers | `tests/test_install.py`; `python3 tools/sync_pins.py` fixes it |
 | `uv.lock` matches `pyproject.toml` | `uv lock --check`, CI's `UV_LOCKED=1` |
 | Claims in commit messages and PRs are only what you ran | prose only: no check can tell a true claim from a false one |
 | Regression tests are mutation-checked | prose only |
 | Concurrent verifier runs keep separate, private evidence directories by default | `tests/test_verify.py` |
 | Tests inject through `RecordingRunner`, never `unittest.mock` | prose only |
-| `install.sh` and `bin/warden*` stay mode `100755` | prose only |
+| `install.sh`, `bin/warden` and `bin/warden.sh` stay executable | `tests/test_install.py` checks the owner execute bit on POSIX |
 
 ## Gotchas
 
