@@ -60,9 +60,10 @@ regular file of at most 4 MiB. Keep the file and its parent under your
 control for the whole run. Semgrep opens the file again after validation.
 
 Provide an object with a nonempty `rules` array of Semgrep rule objects.
-Keys must be unique within each object, and each rule needs a distinct,
-nonempty string `id`. Warden rejects an invalid bundle structure or disabled
-Semgrep before launching scanners or writing reports, even with `--no-strict`.
+Keys must be unique within each object and numbers must be finite after
+decoding. Each rule needs a distinct, nonempty string `id`. Warden rejects an invalid bundle structure or
+disabled Semgrep before launching scanners or writing reports, even with
+`--no-strict`.
 Semgrep checks rule syntax during the scan. Use a reviewed bundle suited
 to the project's languages and record its revision alongside the report.
 
@@ -122,9 +123,10 @@ still download data, and exclusions and inline suppressions still apply.
   A project with no `.warden.yaml` is not affected. Findings win: a Critical or High finding is still
   exit `1`, and the `STRICT:` line is printed as well. See the [coverage fields](report-format.md#coverage)
   for each attempt's status and report checks. Scanners you turned
-  off in `.warden.yaml` are out of scope unless DAST is required. With `--no-strict`, a missing,
-  crashed or unparsable scanner is only a warning and the run can print `PASS`. The
-  opt-out is a flag and not a config key on purpose: an older Warden, where strict
+  off in `.warden.yaml` are out of scope unless DAST is required. With `--no-strict`, a missing or
+  crashed scanner or an ordinary JSON syntax error can produce a warning and
+  a `PASS`. [Report input checks](report-format.md#input-files) still apply.
+  The opt-out is a flag and not a config key on purpose: an older Warden, where strict
   was opt-in, rejects `--no-strict` with exit `2`, where it would ignore an unknown
   key.
 - **`--timeout` limits each scanner, not the run.** A scanner still going after that
@@ -169,7 +171,7 @@ still download data, and exclusions and inline suppressions still apply.
 | Code | Meaning |
 | --- | --- |
 | `0` | No Critical or High findings. Printed as `PASS`. |
-| `1` | A rejected `--semgrep-rules` bundle or disabled Semgrep with this flag stops the audit before scanning. Oversized reports, links and nonregular reports fail aggregation even with `--no-strict`. A policy rejected by `--strict-config` stops the run before any scan or write. A Critical or High finding prints `FAIL` and also exits `1`. Other failures occur when a path Warden owns cannot be used (`.security_reports` is a regular file, a report in it is a directory, `security_audit.json` is a directory) or a report is more JSON than Python can parse (nested past about 1,000 levels on Python 3.11 or 10,000 from 3.12, or holding an integer of more than 4,300 digits), which may hold findings, reported once every scanner has run. Both of the last two are printed as `warden: error: ...` on stderr, and neither writes `security_audit.json`. Any other path Warden cannot look up, write or delete ends the run the same way, as `warden: error: <path>: <reason>`. |
+| `1` | A rejected `--semgrep-rules` bundle or disabled Semgrep with this flag stops the audit before scanning. Oversized reports, links, nonregular reports, duplicate JSON keys and non-finite numbers fail aggregation even with `--no-strict`. A policy rejected by `--strict-config` stops the run before any scan or write. A Critical or High finding prints `FAIL` and also exits `1`. Other failures occur when a path Warden owns cannot be used (`.security_reports` is a regular file, a report in it is a directory, `security_audit.json` is a directory) or a report is more JSON than Python can parse (nested past about 1,000 levels on Python 3.11 or 10,000 from 3.12, or holding an integer of more than 4,300 digits), which may hold findings, reported once every scanner has run. Both of the last two are printed as `warden: error: ...` on stderr, and neither writes `security_audit.json`. Any other path Warden cannot look up, write or delete ends the run the same way, as `warden: error: <path>: <reason>`. |
 | `2` | Invalid arguments, including `--strict-config` without `--config`, a `--project-root` that is not an existing directory or that cannot be looked up (`warden: error: --project-root <path> cannot be looked up: <reason>`), and a `--project-root` or `--config` that cannot be resolved because it is a symbolic link loop (`warden: error: argument --config: cannot resolve <path>: symbolic link loop`). Nothing is scanned or written. |
 | `3` | No finding failed the build, but execution or report validation failed, a target was refused or required and absent, no scanner ran, or a config file could not be read. Printed as `INCOMPLETE` in the summary, then a `STRICT:` line and `AUDIT INCOMPLETE!`. Never with `--no-strict`. The report is still written. |
 
@@ -254,7 +256,7 @@ usage: warden-aggregate [-h] [--max-report-bytes BYTES] report_dir output_file
 | Exit | Result |
 | --- | --- |
 | `0` | Warden wrote an aggregate with no Critical or High findings. Missing reports are skipped. |
-| `1` | A Critical or High finding fails the gate after the aggregate is written. An input over the byte or parser limits, a nonregular report, a failed lookup or a write failure also returns `1` with an error on stderr. In that case do not use the output. |
+| `1` | A Critical or High finding fails the gate after the aggregate is written. An input over the byte or parser limits, duplicate JSON keys, non-finite numbers, a nonregular report, a failed lookup or a write failure also returns `1` with an error on stderr. In that case do not use the output. |
 | `2` | Invalid arguments, including an out-of-range byte limit, a missing or inaccessible report directory or a symbolic link loop in an argument. Nothing is written. |
 
 ### Example

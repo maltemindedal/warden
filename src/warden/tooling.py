@@ -247,7 +247,7 @@ def _tidy_report(
     One that is absent or not JSON is left alone. So is one that is too deep to rewrite or more
     than Python can parse, and for those what comes back says so. Either way the report keeps
     every finding, those under `exclude_dirs` too: dropping one is never the safe way to be wrong.
-    Aggregation fails on oversized, nonregular and unparseably complex reports.
+    Aggregation fails on oversized, nonregular, ambiguous and unparseably complex reports.
     """
     try:
         loaded = load_json(path, max_bytes=max_bytes)
