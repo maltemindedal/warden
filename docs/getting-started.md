@@ -162,8 +162,8 @@ Two things to understand about this output:
 
 Full details are in `security_audit.json` next to your project, and each tool's
 raw output is in `.security_reports/`. If your project has a `.gitignore`, Warden adds
-`.security_reports/` to it automatically so those files are not committed. If it
-cannot (an unwritable, non-text or over-1-MiB `.gitignore`) it warns and carries on; add the line
+both to it automatically so those files are not committed. If it
+cannot (an unwritable, non-text or over-1-MiB `.gitignore`) it warns and carries on; add the lines
 yourself. Without a `.gitignore` it creates none.
 
 ## Step 5: Add a DAST scan (optional)

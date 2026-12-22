@@ -94,10 +94,11 @@ still download data, and exclusions and inline suppressions still apply.
   `host.docker.internal` before ZAP runs, so the ZAP container can reach an app
   on the host. Only the host is rewritten, not the same text in the path or query.
 - Without `--output-dir` the report directory `.security_reports/` is created inside the project root
-  if absent, and `.security_reports/` is appended to the project's `.gitignore`
-  if that file exists and does not already list it. A `.gitignore` that cannot be
+  if absent, and `.security_reports/` and `security_audit.json` are each appended to the
+  project's `.gitignore` if that file exists and does not already list them. A `.gitignore` that cannot be
   read or written, is larger than 1 MiB, or is not text, is skipped with a warning and the audit
-  carries on; add the entry yourself, since the raw reports can hold sensitive data.
+  carries on; add the entries yourself, since the reports can hold sensitive data. Git keeps
+  tracking a report that is already committed.
 - Warden never writes through a symlink at a path it owns, because the project
   it scans is not trusted. A symlink named `.security_reports` is replaced by a
   real directory, a symlink or named pipe named `security_audit.json` is replaced

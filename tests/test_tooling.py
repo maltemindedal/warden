@@ -1017,16 +1017,39 @@ def test_prepare_report_dir_appends_to_an_existing_gitignore(tmp_path: Path) -> 
 
     tooling.prepare_report_dir(tmp_path)
 
-    assert ".security_reports/" in gitignore.read_text(encoding="utf-8").splitlines()
+    assert gitignore.read_text(encoding="utf-8").split() == [
+        "*.log",
+        ".security_reports/",
+        "security_audit.json",
+    ]
 
 
-def test_prepare_report_dir_does_not_list_the_report_dir_twice(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "existing",
+    [".security_reports/\n", "security_audit.json\n", ".security_reports/\nsecurity_audit.json\n"],
+)
+def test_prepare_report_dir_lists_each_output_in_the_gitignore_once(
+    tmp_path: Path, existing: str
+) -> None:
+    """The aggregate names every finding and where it is, and was left for git to commit. A
+    `.gitignore` an earlier Warden wrote gets only the missing line, and a second run none."""
     gitignore = tmp_path / ".gitignore"
-    gitignore.write_text("*.log\n.security_reports/\n", encoding="utf-8")
+    gitignore.write_text(existing, encoding="utf-8")
 
     tooling.prepare_report_dir(tmp_path)
+    first = gitignore.read_text(encoding="utf-8")
+    tooling.prepare_report_dir(tmp_path)
 
-    assert gitignore.read_text(encoding="utf-8") == "*.log\n.security_reports/\n"
+    assert first.startswith(existing)
+    assert sorted(first.split()) == [".security_reports/", "security_audit.json"]
+    assert gitignore.read_text(encoding="utf-8") == first
+
+
+def test_no_gitignore_is_created_for_a_project_without_one(tmp_path: Path) -> None:
+    """Whether the project ignores files at all is its own decision."""
+    tooling.prepare_report_dir(tmp_path)
+
+    assert not (tmp_path / ".gitignore").exists()
 
 
 def test_a_gitignore_in_a_legacy_encoding_is_appended_to_not_fatal(tmp_path: Path) -> None:
@@ -1039,7 +1062,7 @@ def test_a_gitignore_in_a_legacy_encoding_is_appended_to_not_fatal(tmp_path: Pat
 
     written = gitignore.read_bytes()
     assert written.startswith(original)
-    assert written[len(original) :].split() == [b".security_reports/"]
+    assert written[len(original) :].split() == [b".security_reports/", b"security_audit.json"]
 
 
 def test_a_gitignore_that_is_not_text_is_left_alone_with_a_warning(
@@ -1053,8 +1076,9 @@ def test_a_gitignore_that_is_not_text_is_left_alone_with_a_warning(
     tooling.prepare_report_dir(tmp_path)
 
     assert gitignore.read_bytes() == original
-    assert "could not add .security_reports/ to .gitignore: not a text file" in (
-        capsys.readouterr().out
+    assert capsys.readouterr().out == (
+        "Warning: could not add .security_reports/ and security_audit.json to .gitignore: "
+        "not a text file\n"
     )
 
 
@@ -1075,8 +1099,9 @@ def test_a_gitignore_that_cannot_be_written_warns_instead_of_aborting_the_run(
 
     assert report_dir.is_dir()
     assert gitignore.read_text(encoding="utf-8") == "*.log\n"
-    assert "could not add .security_reports/ to .gitignore: File too large" in (
-        capsys.readouterr().out
+    assert capsys.readouterr().out == (
+        "Warning: could not add .security_reports/ and security_audit.json to .gitignore: "
+        "File too large\n"
     )
 
 

@@ -160,14 +160,15 @@ The unprivileged container user is not in the socket's group. Add it:
 --group-add "$(stat -c '%g' /var/run/docker.sock)"
 ```
 
-## `Warning: could not add .security_reports/ to .gitignore`
+## `Warning: could not add .security_reports/ and security_audit.json to .gitignore`
 
-Warden keeps the raw reports out of version control by appending
-`.security_reports/` to the project's `.gitignore`. When it cannot (the file is
-read-only, or not text, such as a UTF-16 file) it prints this warning, gives the
-reason, and carries on with the scan. Nothing is ignored in that case, so add
-`.security_reports/` to your ignore rules yourself: Gitleaks redacts the secrets
-it finds, but the reports still name every finding and where it is.
+Warden keeps its reports out of version control by appending
+`.security_reports/` and `security_audit.json` to the project's `.gitignore`.
+When it cannot (the file is read-only, or not text, such as a UTF-16 file) it
+prints this warning, gives the reason, and carries on with the scan. The entries
+it names were not added, so add them to your ignore rules yourself: Gitleaks
+redacts the secrets it finds, but the reports still name every finding and where
+it is.
 
 ## Changes to `.warden.yaml` have no effect
 

@@ -108,8 +108,9 @@ Those parts moved to separate modules when they began changing independently.
    that is not a regular file (a named pipe, say) or is a symbolic link.
 2. **Prepare the report directory.** By default Warden creates
    `.security_reports/` under the project and removes previous scanner reports.
-   It adds the directory to an existing regular `.gitignore` up to 1 MiB,
-   best effort. Never share this output location between concurrent runs.
+   It adds the directory and `security_audit.json` to an existing regular
+   `.gitignore` up to 1 MiB, best effort. Never share this output location
+   between concurrent runs.
    With `--output-dir`, Warden reserves a new private directory outside the
    project and skips the ignore-file edit. The Action uses this mode with a
    read-only checkout. The aggregate is published by atomic replacement.

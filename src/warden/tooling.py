@@ -53,23 +53,30 @@ def _clear_stale_reports(report_dir: Path) -> None:
             fs.owned_file(report_dir / filename).remove()
 
 
-def _ignore_report_dir(root: Path) -> None:
+_IGNORED = (".security_reports/", "security_audit.json")
+"""What an audit leaves in the project: both name every finding and where it is."""
+
+
+def _ignore_outputs(root: Path) -> None:
     """Best effort: this only keeps the reports out of version control, so a `.gitignore` that
-    cannot be read or written must not stop the audit."""
-    problem = "Warning: could not add .security_reports/ to .gitignore"
-    match fs.append_line(root / ".gitignore", ".security_reports/"):
-        case fs.Appended() | fs.AlreadyThere() | fs.Absent() | fs.NotRegular():
-            # No `.gitignore` is created, and a symlinked or special one is left alone:
-            # appending would write through the link.
-            pass
-        case fs.Unlocatable(reason) | fs.Unreadable(reason) | fs.Unwritable(reason):
-            out.say(f"{problem}: {reason}")
-        case _ as unreachable:
-            assert_never(unreachable)
+    cannot be read or written must not stop the audit. The first failure ends it: the next line
+    would fail for the same reason, and one warning names both."""
+    for index, entry in enumerate(_IGNORED):
+        match fs.append_line(root / ".gitignore", entry):
+            case fs.Appended() | fs.AlreadyThere() | fs.Absent() | fs.NotRegular():
+                # No `.gitignore` is created, and a symlinked or special one is left alone:
+                # appending would write through the link.
+                pass
+            case fs.Unlocatable(reason) | fs.Unreadable(reason) | fs.Unwritable(reason):
+                missing = " and ".join(_IGNORED[index:])
+                out.say(f"Warning: could not add {missing} to .gitignore: {reason}")
+                return
+            case _ as unreachable:
+                assert_never(unreachable)
 
 
 def prepare_report_dir(project_root: str | Path) -> Path:
-    """Create `.security_reports/`, gitignore it, and drop any previous run's reports.
+    """Create `.security_reports/`, gitignore Warden's outputs, and drop any previous run's reports.
 
     A project can ship that name as a symlink, and the reports are deleted and written through
     it, so `fs.owned_dir` replaces the link with a real directory rather than follow it.
@@ -77,7 +84,7 @@ def prepare_report_dir(project_root: str | Path) -> Path:
     root = fs.resolved(project_root)
     report_dir = fs.owned_dir(root / ".security_reports")
     _clear_stale_reports(report_dir)
-    _ignore_report_dir(root)
+    _ignore_outputs(root)
     return report_dir
 
 
