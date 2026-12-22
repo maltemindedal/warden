@@ -192,7 +192,7 @@ def _build_semgrep_command(request: ScanRequest) -> Command:
             "--strict",
         ]
     args = [
-        fs.dependency_command("semgrep"),
+        fs.dependency_command("semgrep", project_root=request.project_root),
         "scan",
         *config,
         "--json",

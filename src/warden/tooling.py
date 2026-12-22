@@ -25,6 +25,7 @@ class CommandRunner(Protocol):
         cwd: Path,
         env_overrides: dict[str, str] | None = None,
         timeout: float | None = None,
+        project_root: Path | None = None,
     ) -> CommandResult: ...
 
 
@@ -148,22 +149,61 @@ def _guard_git(environment: dict[str, str]) -> None:
     environment.update(_GIT_NO_FETCH)
 
 
+_CODE_PATHS: Final = {"PYTHONPATH": os.pathsep, "LD_LIBRARY_PATH": ":;"}
+"""Variables that say where a program loads code from, each with the characters that end an entry.
+Like PATH, an empty or relative entry means the directory a scanner is started in: the project."""
+
+
+def _drop_the_projects_code(environment: dict[str, str], project_root: Path) -> None:
+    for name, separators in _CODE_PATHS.items():
+        value = environment.pop(name, "")
+        if kept := fs.outside_entries(value, separators=separators, project_root=project_root):
+            environment[name] = kept
+
+
 def run_subprocess(
     args: list[str],
     *,
     cwd: Path,
     env_overrides: dict[str, str] | None = None,
     timeout: float | None = None,
+    project_root: Path | None = None,
 ) -> CommandResult:
-    """The production `CommandRunner`: hand the command line to the operating system."""
+    """The production `CommandRunner`: hand the command line to the operating system.
+
+    A bare program name is looked up here, never by the operating system, which would do it from
+    `cwd` and could find a file the project supplies. `project_root` says where the project starts
+    when `cwd` is a directory below it."""
     environment = os.environ.copy()
     if env_overrides is not None:
         environment.update(env_overrides)
     _guard_git(environment)
+    _drop_the_projects_code(environment, project_root or cwd)
+    search = fs.search_path(environment, project_root=project_root or cwd)
+    environment["PATH"] = search.for_children()
+    # Windows searches the current directory before PATH unless this exists, whatever its value.
+    environment["NoDefaultCurrentDirectoryInExePath"] = "1"
+
+    executable: str | None = None
+    if Path(args[0]).name == args[0]:
+        match search.find(args[0]):
+            case fs.Program(path):
+                executable = str(path)
+            case fs.NoProgram(ignored):
+                warning = f"{args[0]} was not found on PATH."
+                if ignored is not None:
+                    warning += (
+                        f" Ignored {out.shown(str(ignored), 500)}: Warden starts no program from"
+                        " inside the scanned project or through a relative PATH entry."
+                    )
+                return CommandResult(returncode=None, warning=warning)
+            case _ as unreachable:
+                assert_never(unreachable)
 
     try:
         with subprocess.Popen(  # noqa: S603 - a list of arguments, never a shell string
             args,
+            executable=executable,
             cwd=str(cwd),
             env=environment,
             # Children can echo project text and targets outside _out. Reports go to files.
@@ -335,12 +375,15 @@ def run_scanner(
         cwd=command.cwd,
         env_overrides=command.env_overrides,
         timeout=timeout,
+        project_root=request.project_root,
     )
     if result.timed_out:
         # Stop any sibling writer before unlinking, even when unlinking may fail.
         cleanup_warning = None
         if command.on_timeout is not None:
-            cleanup = runner(command.on_timeout, cwd=command.cwd, timeout=30)
+            cleanup = runner(
+                command.on_timeout, cwd=command.cwd, timeout=30, project_root=request.project_root
+            )
             if cleanup.returncode != 0 or cleanup.timed_out:
                 cleanup_warning = f"could not confirm that the {scanner.label} container stopped."
         report.remove()

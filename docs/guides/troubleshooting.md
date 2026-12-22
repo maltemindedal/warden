@@ -76,7 +76,10 @@ Common causes:
 
 - **`... was not found on PATH.`** The binary is missing. Re-run the installer,
   or use the [Docker image](running-with-docker.md), which bundles all three
-  static scanners.
+  static scanners. If the warning goes on with `Ignored '<path>'`, the only copy is
+  inside the scanned project or reached through an empty or relative `PATH` entry
+  such as `.`. Warden never starts that one, because the project could have supplied it.
+  Install the tool outside the project and put its absolute directory on `PATH`.
 - **`... timed out after N seconds and was stopped.`** You passed `--timeout` and
   that scanner was still running when it expired. Raise the limit, or exclude the
   directories that make it slow (see below).

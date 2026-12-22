@@ -31,6 +31,8 @@ manual dispatch. It has three jobs, with `native` running on two platforms.
   all three installed commands against offline fixtures. See
   [Contributing](../../CONTRIBUTING.md).
 - `native` tests Apple Silicon macOS and x64 Windows with Python 3.11.
+  Both runners check that a project's git config runs no command during a scan
+  and that no program is started and no Python loaded from the project.
   Both runners must complete clean and blocking Semgrep scans with a local
   rule. macOS also checks the shell launcher and offline fixtures. Windows
   checks the command and PowerShell wrappers, the other entry points' help

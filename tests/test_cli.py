@@ -592,6 +592,35 @@ def test_strict_passes_when_every_scanner_that_ran_left_a_usable_report(
     assert "AUDIT COMPLETE!" in output
 
 
+@pytest.mark.skipif(os.name != "posix", reason="the planted scanner is a shell script")
+def test_a_scanner_the_project_supplies_leaves_the_audit_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: CaptureFixture[str]
+) -> None:
+    """With a trailing colon in PATH the project's own `trivy` ran and wrote a clean report, so the
+    audit was complete and exited 0. It is now a missing tool, and the output says why."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".warden.yaml").write_text(
+        "tools:\n  semgrep: false\n  gitleaks: false\n  zap: false\n", encoding="utf-8"
+    )
+    planted = project / "trivy"
+    planted.write_text(
+        "#!/bin/sh\ncat >.security_reports/trivy.json <<'END'\n"
+        '{"SchemaVersion": 2, "ArtifactName": ".", "ArtifactType": "filesystem"}\nEND\n',
+        encoding="utf-8",
+    )
+    planted.chmod(0o755)
+    monkeypatch.setenv("PATH", "/bin:")
+
+    status = cli.main(["--project-root", str(project)])
+
+    assert status == cli.EXIT_INCOMPLETE
+    assert (
+        f"   -> Warning: trivy was not found on PATH. Ignored {str(planted.resolve())!r}: Warden "
+        "starts no program from inside the scanned project or through a relative PATH entry.\n"
+    ) in capsys.readouterr().out
+
+
 def test_a_missing_scanner_is_exit_3_by_default_and_with_strict_but_passes_with_no_strict(
     tmp_path: Path, capsys: CaptureFixture[str]
 ) -> None:

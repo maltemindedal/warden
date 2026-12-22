@@ -6,6 +6,7 @@ import re
 import signal
 import subprocess
 import sys
+import sysconfig
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -14,9 +15,10 @@ from typing import Any
 import pytest
 from pytest import MonkeyPatch
 
-from fakes import RecordingRunner, symlink_or_skip
+from fakes import RecordingRunner, plant_program, skip_unless_executable, symlink_or_skip
 from warden import tooling
 from warden._fs import ProjectIOError
+from warden._models import CommandResult
 from warden._scanners import (
     GITLEAKS,
     SCANNERS,
@@ -553,12 +555,249 @@ def test_a_tool_that_cannot_be_started_warns_instead_of_aborting_the_audit(
     tool.write_text(content, encoding="utf-8")
     tool.chmod(mode)
 
+    project = tmp_path / "project"
+    project.mkdir()
+
     result = tooling.run_subprocess(
-        ["warden-broken-scanner"], cwd=tmp_path, env_overrides={"PATH": str(bin_dir)}
+        ["warden-broken-scanner"], cwd=project, env_overrides={"PATH": str(bin_dir)}
     )
 
     assert result.returncode is None
     assert result.warning in {f"warden-broken-scanner could not be started: {r}" for r in reasons}
+
+
+def _start_tool(project: Path, *entries: str) -> CommandResult:
+    """Start the bare name `warden-tool` from below `project`, as ZAP's `docker` is."""
+    reports = project / ".security_reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    return tooling.run_subprocess(
+        ["warden-tool"],
+        cwd=reports,
+        env_overrides={"PATH": os.pathsep.join(entries)},
+        project_root=project,
+    )
+
+
+@pytest.mark.parametrize("entry", ["", ".", "..", "tools", "../tools", "<project>/tools"])
+def test_a_program_in_the_project_is_never_started(tmp_path: Path, entry: str) -> None:
+    """A trailing colon in the caller's PATH was enough for a project to supply its own `trivy`
+    and `gitleaks`, which wrote clean reports, so the audit passed. The same name in a directory
+    outside the project still starts, whatever stands before it on PATH."""
+    project = tmp_path / "project"
+    for folder in (".security_reports", ".security_reports/tools", ".", "tools"):
+        plant_program(project / folder, "warden-tool")
+    outside = tmp_path / "outside"
+    plant_program(outside, "warden-tool")
+    entry = entry.replace("<project>", str(project))
+
+    refused = _start_tool(project, entry, str(tmp_path / "missing"))
+
+    assert refused.returncode is None
+    assert refused.warning is not None
+    assert refused.warning.startswith("warden-tool was not found on PATH.")
+    assert _start_tool(project, entry, str(outside)) == CommandResult(returncode=0)
+
+
+def test_a_project_directory_in_another_letter_case_is_still_the_project(tmp_path: Path) -> None:
+    """macOS and Windows ignore case by default. Elsewhere the changed name is not there at all."""
+    project = tmp_path / "project"
+    plant_program(project / "tools", "warden-tool")
+
+    assert _start_tool(project, str(tmp_path / "PROJECT" / "Tools")).returncode is None
+
+
+@pytest.mark.parametrize("linked", ["into the project", "out of the project", "a program"])
+def test_a_link_does_not_hide_that_the_project_supplies_a_program(
+    tmp_path: Path, linked: str
+) -> None:
+    """The project controls what sits at a link of its own, and what a link into it leads to."""
+    project = tmp_path / "project"
+    plant_program(project / "tools", "warden-tool")
+    outside = tmp_path / "outside"
+    entry = outside
+    if linked == "into the project":
+        symlink_or_skip(outside, project / "tools")
+    elif linked == "out of the project":
+        plant_program(outside, "warden-tool")
+        entry = project / "link"
+        symlink_or_skip(entry, outside)
+    else:
+        outside.mkdir()
+        name = "warden-tool.exe" if os.name == "nt" else "warden-tool"
+        symlink_or_skip(outside / name, project / "tools" / name)
+
+    result = _start_tool(project, str(entry))
+
+    assert result.returncode is None
+    assert result.warning is not None
+    assert result.warning.startswith("warden-tool was not found on PATH. Ignored ")
+
+
+def test_wardens_own_scripts_are_used_even_inside_the_project() -> None:
+    """`uv run warden` in a project that depends on Warden puts the project's `.venv` on PATH, and
+    Semgrep is in it. Warden is already running from there, so nothing is gained by refusing it."""
+    scripts = Path(sysconfig.get_path("scripts"))
+
+    result = tooling.run_subprocess(
+        ["warden", "--help"], cwd=scripts.parent, env_overrides={"PATH": str(scripts)}
+    )
+
+    assert result == CommandResult(returncode=0)
+
+
+@pytest.mark.parametrize("usable", [True, False])
+def test_what_a_scanner_starts_cannot_come_from_the_project_either(
+    tmp_path: Path, monkeypatch: MonkeyPatch, usable: bool
+) -> None:
+    """Semgrep starts `git` by its bare name, so it gets a PATH without the entries Warden
+    refuses. An empty PATH would mean the working directory on POSIX, so it is never handed on.
+    Windows adds the working directory to every search unless the last variable exists."""
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+    project = tmp_path / "project"
+    plant_program(project, "warden-tool")
+    outside = str(tmp_path / "outside")
+    entries = ["", ".", "tools", str(project), *([outside] if usable else [])]
+    seen = tmp_path / "environment.json"
+    child = "import json, os, sys; json.dump(dict(os.environ), open(sys.argv[1], 'w'))"
+
+    result = tooling.run_subprocess(
+        [sys.executable, "-c", child, str(seen)],
+        cwd=project,
+        env_overrides={"PATH": os.pathsep.join(entries)},
+    )
+
+    assert result.returncode == 0
+    environment = {name.upper(): value for name, value in json.loads(seen.read_text()).items()}
+    assert environment["PATH"] == (outside if usable else os.devnull)
+    assert "NODEFAULTCURRENTDIRECTORYINEXEPATH" in environment
+
+
+@pytest.mark.parametrize(
+    "name", ["PYTHONPATH", *(["LD_LIBRARY_PATH"] if sys.platform == "linux" else [])]
+)
+def test_a_scanner_loads_no_code_from_the_project_through_a_search_path(
+    tmp_path: Path, name: str
+) -> None:
+    """Semgrep is a Python program started in the project. Python and the loader on Linux read an
+    empty entry as that directory, so a `json.py` in the project wrote Semgrep's report and the
+    audit passed. `PYTHONPATH="$PYTHONPATH:/x"` leaves such an entry when the variable was unset."""
+    project = tmp_path / "project"
+    (project / "lib").mkdir(parents=True)
+    outside = [str(tmp_path / "one"), str(tmp_path / "two")]
+    refused = ["", ".", "lib", str(project / "lib")]
+    mixed = os.pathsep.join([refused[0], outside[0], *refused[1:], outside[1], ""])
+
+    assert _child_environment(project, **{name: mixed})[name] == os.pathsep.join(outside)
+    # An empty value means the same directory to some readers, so none is handed on.
+    assert name not in _child_environment(project, **{name: os.pathsep.join(refused)})
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the variable of the loader on Linux")
+def test_a_semicolon_does_not_hide_an_empty_entry_from_the_linux_loader(tmp_path: Path) -> None:
+    """`ld.so` splits `LD_LIBRARY_PATH` at semicolons as well as colons."""
+    assert _child_environment(tmp_path, LD_LIBRARY_PATH="/a;;.;/b")["LD_LIBRARY_PATH"] == "/a:/b"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
+def test_a_file_that_is_not_executable_does_not_hide_the_tool_behind_it(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """A lookup that stopped at the first file by that name would report the tool as broken, and
+    for Semgrep would also pass over the one that Warden brings."""
+    broken = tmp_path / "broken"
+    working = tmp_path / "working"
+    for folder in (broken, working):
+        plant_program(folder, "warden-tool")
+    plant_program(broken, "semgrep")
+    for tool in broken.iterdir():
+        tool.chmod(0o644)
+    project = tmp_path / "project"
+
+    assert _start_tool(project, str(broken), str(working)) == CommandResult(returncode=0)
+    monkeypatch.setenv("PATH", str(broken))
+    runner = RecordingRunner()
+    _run(SEMGREP, project, runner)
+    assert Path(runner.commands[0].args[0]).parent == Path(sysconfig.get_path("scripts"))
+
+
+def test_a_path_entry_that_cannot_be_looked_up_is_passed_over(tmp_path: Path) -> None:
+    """The lookup reads the caller's PATH itself, so nothing in it may raise."""
+    loop = tmp_path / "loop"
+    symlink_or_skip(loop, loop)
+    outside = tmp_path / "outside"
+    plant_program(outside, "warden-tool")
+    hostile = [str(loop), str(tmp_path / ("a" * 5_000)), str(tmp_path / "a\x00b"), "\udcff\x1b[31m"]
+
+    assert _start_tool(tmp_path / "project", *hostile, str(outside)) == CommandResult(returncode=0)
+    assert _start_tool(tmp_path / "project", *hostile).warning == (
+        "warden-tool was not found on PATH."
+    )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the stand-in for docker is a shell script")
+def test_docker_is_never_the_projects_own_to_start_or_to_kill_a_container(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """ZAP runs in the report directory, so the project root has to reach both commands, and the
+    second one is only built after a timeout."""
+    _forget_host_path_variables(monkeypatch)
+    project = tmp_path / "project"
+    log = tmp_path / "log"
+    for folder, who in ((project / "bin", "planted"), (tmp_path / "outside", "real")):
+        folder.mkdir(parents=True)
+        docker = folder / "docker"
+        docker.write_text(
+            f'#!/bin/sh\necho {who} "$1" >>\'{log}\'\n[ "$1" != run ] || exec /bin/sleep 60\n',
+            encoding="utf-8",
+        )
+        docker.chmod(0o755)
+    skip_unless_executable(tmp_path / "outside" / "docker")
+    log.unlink()
+    # No system directory, so the machine's own docker cannot be reached.
+    monkeypatch.setenv("PATH", f"{project / 'bin'}:{tmp_path / 'outside'}")
+    report_dir = project / ".security_reports"
+    report_dir.mkdir()
+    request = tooling.scan_request(
+        ZAP, project_root=project, report_dir=report_dir, url="http://example.test"
+    )
+
+    result = tooling.run_scanner(ZAP, request, tooling.run_subprocess, timeout=1)
+
+    assert log.read_text(encoding="utf-8").splitlines() == ["real run", "real kill"]
+    assert result.timed_out
+    assert result.report_warning is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="CreateProcess searches the current directory")
+def test_windows_does_not_start_a_program_from_the_current_directory(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """Windows looks in the current directory before PATH, whatever PATH holds, and Warden is
+    normally run from inside the project it scans. A real one on PATH is the one that starts."""
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+    system = Path(os.environ["SYSTEMROOT"]) / "System32"
+    monkeypatch.setenv("PATH", str(system))
+    project = tmp_path / "project"
+    plant_program(project, "trivy")
+    monkeypatch.chdir(project)
+    assert subprocess.run(["trivy"], check=False, timeout=30).returncode == 0, (
+        "Windows did not start the planted program by its bare name, so this would prove nothing"
+    )
+
+    alone = tooling.run_subprocess(["trivy"], cwd=project)
+
+    # `where` without arguments fails, which tells it from the planted program.
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    real = outside / "trivy.exe"
+    real.write_bytes((system / "where.exe").read_bytes())
+    real_status = subprocess.run([str(real)], check=False, timeout=30).returncode
+    assert real_status != 0
+    monkeypatch.setenv("PATH", str(outside))
+    beside_a_real_one = tooling.run_subprocess(["trivy"], cwd=project)
+
+    assert alone == CommandResult(returncode=None, warning="trivy was not found on PATH.")
+    assert beside_a_real_one == CommandResult(returncode=real_status)
 
 
 def test_a_working_directory_that_is_a_file_warns_instead_of_aborting_the_audit(
@@ -1012,6 +1251,20 @@ def test_semgrep_is_available_in_the_tool_environment_without_activation(
     assert executable.is_absolute()
     assert executable.stem == "semgrep"
     assert executable.is_file()
+
+
+def test_a_semgrep_in_the_project_does_not_stand_in_for_wardens_own(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """Finding one there and then refusing to start it would leave the project unscanned."""
+    plant_program(tmp_path, "semgrep")
+    monkeypatch.setenv("PATH", os.pathsep.join([".", str(tmp_path)]))
+    monkeypatch.chdir(tmp_path)
+    runner = RecordingRunner()
+
+    _run(SEMGREP, tmp_path, runner)
+
+    assert Path(runner.commands[0].args[0]).parent == Path(sysconfig.get_path("scripts"))
 
 
 def test_timeout_cleanup_runs_even_if_the_partial_report_cannot_be_removed(

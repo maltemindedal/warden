@@ -106,16 +106,29 @@ jobs:
           ./bin/warden --help
           .agents/skills/verify-warden/scripts/verify.sh offline
 
-      - name: Verify clean and blocking local Semgrep scans
+      - name: Verify local Semgrep scans and program lookup
         shell: bash
         run: |
+          tests=(
+            tests/test_scanner_flags.py::test_semgrep_checks_local_rules_with_metrics_disabled
+            tests/test_scanner_flags.py::test_a_project_git_config_cannot_run_a_command_during_a_semgrep_scan
+            tests/test_scanner_flags.py::test_a_project_cannot_make_git_fetch_during_a_semgrep_scan
+            tests/test_tooling.py::test_a_program_in_the_project_is_never_started
+            tests/test_tooling.py::test_a_project_directory_in_another_letter_case_is_still_the_project
+            tests/test_tooling.py::test_wardens_own_scripts_are_used_even_inside_the_project
+            tests/test_tooling.py::test_what_a_scanner_starts_cannot_come_from_the_project_either
+            tests/test_tooling.py::test_a_scanner_loads_no_code_from_the_project_through_a_search_path
+          )
+          if [ "$RUNNER_OS" = Windows ]; then
+            tests+=(
+              tests/test_tooling.py::test_windows_does_not_start_a_program_from_the_current_directory
+              tests/test_wrappers.py::test_the_batch_wrapper_does_not_start_a_powershell_from_the_callers_directory
+            )
+          fi
           log="$(mktemp)"
-          uv run pytest -q -rs --color=no \
-            tests/test_scanner_flags.py::test_semgrep_checks_local_rules_with_metrics_disabled \
-            tests/test_scanner_flags.py::test_a_project_git_config_cannot_run_a_command_during_a_semgrep_scan \
-            | tee "$log"
+          uv run pytest -q -rs --color=no "${tests[@]}" | tee "$log"
           if grep -q '^SKIPPED ' "$log"; then
-            echo "::error::The native scanner tests must run."
+            echo "::error::The native tests must run."
             exit 1
           fi
 

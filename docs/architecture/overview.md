@@ -229,8 +229,8 @@ record carries a `summary_order`, and sorting that field produces
 ### Commands reach the operating system through a runner
 
 `run_scanner` does not call `subprocess` directly. It takes a `CommandRunner`,
-which receives the arguments, working directory, environment overrides and
-timeout, then returns a `CommandResult`. `cli.py` passes
+which receives the arguments, working directory, environment overrides,
+timeout and project root, then returns a `CommandResult`. `cli.py` passes
 `tooling.run_subprocess` in production. Tests pass a fake that records each
 call. This lets the tests cover ZAP arguments and host-path resolution without
 Docker.
@@ -248,6 +248,13 @@ Every scanner goes through that one function, ZAP included. `run_scanner` asks
 the record for its `Command`, which contains the argument vector, working
 directory, and process settings. It then passes the command to the runner.
 Dispatch needs no per-tool branch or separate runner table.
+
+`run_subprocess` finds the program itself. It passes over the `PATH` entries that
+are empty, relative or inside the project, except the directory that holds Warden's
+own scripts, and starts what it finds by its absolute path. The scanner gets the
+same shortened `PATH` for the programs it starts itself. `PYTHONPATH` and
+`LD_LIBRARY_PATH` lose the same entries, because a scanner would load the project's
+files as code through them.
 
 ### ZAP runs as a sibling container
 

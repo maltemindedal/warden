@@ -105,6 +105,13 @@ still download data, and exclusions and inline suppressions still apply.
   untouched. It does not read the project's own `.warden.yaml` through a symlink
   either: the defaults are used, with a warning, and strict mode, the default,
   fails the run (next item).
+- Warden starts no program from inside the project, and no scanner loads code from
+  it through `PATH`, `PYTHONPATH` or `LD_LIBRARY_PATH`: entries that are empty,
+  relative or inside the project are left out. That cannot protect the start of
+  `warden` itself. Python reads `PYTHONPATH` before any of Warden's code runs, so
+  with an empty or relative entry there, and the project as the current directory,
+  a `json.py` in the project runs. Remove such entries, or start `warden` from
+  another directory with `--project-root`.
 - **A broken scan fails instead of passing, unless you pass `--no-strict`.** By
   default a scanner needs both an accepted exit status and a usable report.
   For Trivy, even a clean scan needs a [supported schema 2 report](report-format.md#coverage).
