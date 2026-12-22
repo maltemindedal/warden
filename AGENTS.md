@@ -59,7 +59,7 @@ Docs mirror the code exactly; change them in the same commit:
 - `config.py`: `docs/reference/configuration.md`
 - `tests/fixtures/`: the sample output in `README.md`
 - A new doc gets a row in `docs/README.md`. Run every command you document.
-- `tests/test_docs.py` checks the part a test can derive: the severity and `riskcode` tables, report files and categories, each command's usage, the config keys, a version named for a package in `uv.lock`, and no to-do marker left in a doc. Its failure names the file and the text to write. Name a locked version as the locked one or as a closed range (`1.173.0 through 1.184.0`), never an open `from 1.173`. Prose about behaviour is not checked, so run what it describes.
+- `tests/test_docs.py` checks the part a test can derive: the severity and `riskcode` tables, report files and categories, each command's usage, the config keys, a version named for a package in `uv.lock`, and no to-do marker left in a doc. Its failure names the file and the text to write. It rejects the version `uv.lock` holds too, because the next Dependabot bump makes that wrong: write "the locked Semgrep". Name past releases as a closed range (`1.146.0 through 1.172.0`), never an open `from 1.173`. Prose about behaviour is not checked, so run what it describes.
 
 ## Rules and what enforces them
 
@@ -108,8 +108,8 @@ When a reviewer corrects an agent, fix the mistake and add its rule here. A rule
 - The Trivy download in `docker build` can time out (curl exit 28): rerun the build. BuildKit's `SecretsUsedInArgOrEnv` warning on `GIT_CONFIG_KEY_0` is a false positive; that variable turns off the scanned repo's `core.fsmonitor`.
 - `install.sh`, `bin/warden` and `bin/warden.sh` stay mode `100755` (lost once, restored in `853f891`).
 - Check both `native` jobs before merging. Windows x64 covers the wrapper help path and Python fallback, synthetic uv archives and local Semgrep scans. Apple Silicon also runs the offline verifier. Report untested paths such as full native installation, Windows process cleanup and active scans.
-- Semgrep 1.189.0, the locked version, serializes `MEDIUM` as well as `ERROR` and `WARNING`. `tests/fixtures/semgrep.json` still shows `WARNING`. `SEVERITY_ALIASES` maps both vocabularies, so keep both.
-- `ruff format` skips `*.md` on purpose. Ruff 0.17.8, the locked version, formats Python code blocks inside Markdown. Edit Markdown by hand.
+- Semgrep serializes `MEDIUM` as well as `ERROR` and `WARNING`. `tests/fixtures/semgrep.json` still shows `WARNING`. `SEVERITY_ALIASES` maps both vocabularies, so keep both.
+- `ruff format` skips `*.md` on purpose. Ruff formats Python code blocks inside Markdown by default. Edit Markdown by hand.
 - No check is required on `main`, so `gh pr merge` succeeds with red checks: confirm `quality` and `scan` are green first.
 
 ## Docs

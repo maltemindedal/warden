@@ -123,30 +123,29 @@ def test_the_configuration_reference_has_a_section_or_alias_for_each_config_key(
     )
 
 
-def test_a_version_the_docs_name_for_a_locked_package_is_the_locked_version() -> None:
+def test_no_doc_names_a_version_for_a_locked_package() -> None:
     """AGENTS.md named Semgrep 1.179 and ruff 0.16 for months of Dependabot bumps (fixed in
-    08371f1). A closed range (`1.146.0 through 1.172.0`) or a minimum (`0.37 or newer`) is not a
-    claim about the lock and is skipped. An open one (`From Semgrep 1.173 the pin is`) is not
-    skipped: it stops being true when the lock moves on, as that sentence in CONTRIBUTING.md did."""
+    08371f1). Naming the locked version is no better: the next bump makes it wrong, and Dependabot
+    cannot edit prose. A closed range (`1.146.0 through 1.172.0`) or a minimum (`0.37 or newer`)
+    is not a claim about the lock and is skipped. An open one (`From Semgrep 1.173 the pin is`) is
+    not skipped: it stops being true when the lock moves on, as that sentence in CONTRIBUTING.md
+    did."""
     lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
-    locked = {
-        package["name"]: package["version"] for package in lock["package"] if "version" in package
-    }
+    locked = {package["name"] for package in lock["package"] if "version" in package}
     names = "|".join(re.escape(name) for name in sorted(locked, key=len, reverse=True))
     mention = re.compile(
         rf"\b(?P<name>{names})\b[*`]*(?:'s)?\s+(?:at\s+)?v?(?P<version>\d+\.\d+(?:\.\d+)?)\b",
         flags=re.IGNORECASE,
     )
-    wrong = [
-        f"{doc}:{number}: write `{found['name']} {locked[found['name'].lower()]}` "
+    named = [
+        f"{doc}:{number}: write `the locked {found['name']}` or a closed range "
         f"in place of `{found['name']} {found['version']}`"
         for doc in _markdown_files()
         for number, line in enumerate(_text(doc).splitlines(), start=1)
         for found in mention.finditer(line)
         if not _NOT_THE_LOCK.match(line, found.end())
-        and not f"{locked[found['name'].lower()]}.".startswith(f"{found['version']}.")
     ]
-    assert not wrong, "uv.lock moved but the docs did not:\n" + "\n".join(wrong)
+    assert not named, "A doc names a version that the next bump makes wrong:\n" + "\n".join(named)
 
 
 def test_no_doc_ships_a_todo_marker() -> None:
