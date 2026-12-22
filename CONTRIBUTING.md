@@ -153,8 +153,8 @@ together (a test fails if the two disagree).
 
 ## CI
 
-`.github/workflows/ci.yml` runs on pushes to `main`, on pull requests, and on
-manual dispatch:
+`.github/workflows/ci.yml` runs on pushes to `main`, on pull requests, on manual
+dispatch, and weekly on `main`, where only `scan` runs:
 
 - `quality` runs the five checks above on Ubuntu with Python 3.11, installing
   with `uv sync --locked` and `UV_LOCKED=1`, so it fails on a stale `uv.lock`.
@@ -163,8 +163,9 @@ manual dispatch:
   rule. A skipped scan fails the job. See the [CI guide](docs/guides/ci-github-actions.md#the-workflow-in-this-repository)
   for the platform-specific checks and limits.
 - `scan` runs Warden against this repository through the action after
-  `quality` passes. The action's `strict` input defaults to `true`, so a scanner
-  that leaves no usable report fails it (exit 3).
+  `quality` passes, and in the weekly run without it. The action's `strict`
+  input defaults to `true`, so a scanner that leaves no usable report fails it
+  (exit 3).
   It then runs `tests/test_scanner_flags.py` against the Trivy and Gitleaks
   binaries copied out of the image it built. Any skip fails the job, including
   a skipped Gitleaks integration test.

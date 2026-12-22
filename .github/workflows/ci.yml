@@ -10,12 +10,16 @@ on:
         description: Optional DAST target URL (runs OWASP ZAP if set)
         required: false
         default: ""
+  # New advisories can match uv.lock without a commit, so scan main weekly too.
+  schedule:
+    - cron: "23 5 * * 1"
 
 permissions:
   contents: read
 
 jobs:
   quality:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -59,6 +63,7 @@ jobs:
 
   native:
     name: Native smoke (${{ matrix.os }})
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
@@ -146,6 +151,9 @@ jobs:
 
   scan:
     needs: quality
+    # The weekly run skips `quality`, and a job is skipped along with the one it needs unless its
+    # condition calls a status function such as cancelled().
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || needs.quality.result == 'success') }}
     timeout-minutes: 45
     runs-on: ubuntu-latest
     permissions:
