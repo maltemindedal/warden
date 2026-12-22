@@ -12,7 +12,7 @@ Windows, locally or in CI. Intel Macs are not supported.
 | [Trivy](https://trivy.dev) | Vulnerable dependencies |
 | [Semgrep](https://semgrep.dev) | Insecure code patterns (SAST) |
 | [Gitleaks](https://github.com/gitleaks/gitleaks) | Secrets in the working tree (no Git history) |
-| [OWASP ZAP](https://www.zaproxy.org) | Vulnerabilities in a running web app (DAST, optional) |
+| [OWASP ZAP](https://www.zaproxy.org) | Vulnerabilities in a running web app (DAST, optional and experimental) |
 
 ## Quick start
 
@@ -81,7 +81,8 @@ with a new path outside the project to isolate concurrent scans. On a machine wi
 warden --no-strict
 ```
 
-Add a DAST scan against a running application:
+Add an experimental DAST scan against a running application you are
+authorized to attack:
 
 ```bash
 warden --url "http://localhost:3000"
@@ -103,6 +104,18 @@ exclude_dirs:
 tools:
   gitleaks: false
 ```
+
+## Status and limits
+
+- **Source only.** Warden is not published as a package or an image, and has no
+  releases. Clone it, or pin the GitHub Action to a commit SHA.
+- **Not a gate for untrusted pull requests.** A change can switch off scanners or
+  suppress its own findings through files and comments that the scanners honor.
+  Read [Gating pull requests](docs/guides/ci-github-actions.md#gating-pull-requests)
+  before you rely on the exit code for code from people you do not trust.
+- **DAST is experimental.** The automated tests never run the real ZAP. On Linux
+  the ZAP container may be unable to reach an app on the host or write its report.
+  Such a scan exits `3`, not `0`, unless you pass `--no-strict`.
 
 ## Documentation
 

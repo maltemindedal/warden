@@ -72,11 +72,11 @@ This repository ships a composite action at `action.yml`. Add a step:
 ```
 
 > **This repository has no tags or releases.** Pinning to `@v1` will fail
-> because that ref does not exist. Until a release is published, reference
-> `@main` or a specific commit SHA. A SHA is safer because a branch ref can
-> change, and this action executes a Docker build.
+> because that ref does not exist. Reference `@main` or a specific commit SHA.
+> A SHA is safer because a branch ref can change, and this action executes a
+> Docker build.
 
-To enable DAST, add a `url`:
+To enable DAST, which is experimental, add a `url`:
 
 ```yaml
 - name: Warden scan

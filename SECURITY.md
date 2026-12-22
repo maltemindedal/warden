@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Warden has no releases yet. Fixes land on `main`, and only the latest commit on
+Warden has no releases. Fixes land on `main`, and only the latest commit on
 `main` is supported. If you pin the action to a commit SHA, move the pin forward
 to pick up a fix.
 
