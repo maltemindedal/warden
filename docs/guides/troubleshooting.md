@@ -74,6 +74,18 @@ Common causes:
   `"filesystem"` or `"repository"`.
   An empty directory can produce a valid report without `Results`.
 
+- **`Semgrep left at least N rules unfinished ...`** Semgrep gives each rule
+  5 seconds per file and drops all findings in a file that has more than 10,000
+  matches. The `errors` list in `.security_reports/semgrep.json` names the rule
+  and the file. These are usually large generated or minified files, and data
+  tables of a few thousand rows. Split the file, list its directory under
+  `exclude_dirs`, or add the file to `.semgrepignore`. Excluded files are not
+  checked at all.
+  The 5 seconds are elapsed time, so the same commit can pass on a fast machine
+  and exit `3` on a slow or busy one. If the `STRICT:` line also says that Semgrep
+  did not produce a usable report, splitting the file is not enough: with
+  `--semgrep-rules`, for example, a file it could not parse fails the run too.
+
 - **`... was not found on PATH.`** The binary is missing. Re-run the installer,
   or use the [Docker image](running-with-docker.md), which bundles all three
   static scanners. If the warning goes on with `Ignored '<path>'`, the only copy is

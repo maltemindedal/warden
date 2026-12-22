@@ -10,12 +10,14 @@ from typing import Final, LiteralString, assert_never
 
 from . import _fs as fs
 from ._json import as_mapping, decode_json, get_string, iter_list_items
-from ._models import Finding
+from ._models import Finding, ScanCounts
 from ._parsers import (
+    count_semgrep,
     parse_gitleaks,
     parse_semgrep,
     parse_trivy,
     parse_zap,
+    semgrep_unfinished_statuses,
     valid_gitleaks,
     valid_semgrep,
     valid_trivy,
@@ -276,6 +278,11 @@ class Scanner:
     Its report is filtered against `exclude_dirs` after the scan."""
     report_is_array: bool = False
     """Whether the report is a JSON array (Gitleaks) rather than a JSON object."""
+    counter: Callable[[object], ScanCounts] | None = None
+    """For a scanner whose report says how much it checked: how to read that. See `counts`."""
+    unfinished_statuses: Callable[[object], frozenset[int]] = lambda _: frozenset()
+    """For a scanner whose report names rules that did not finish: which exit statuses those alone
+    account for. With any other status, something else went wrong as well."""
 
     def __post_init__(self) -> None:
         # `key` is derived rather than stored so the two cannot drift apart, which only
@@ -300,6 +307,12 @@ class Scanner:
         """Whether `report` has the shape this scanner's parser reads, so its run counts."""
         return isinstance(report, list if self.report_is_array else dict)
 
+    def counts(self, report: object | None) -> ScanCounts | None:
+        """What `report` says about how much was checked, or `None` if it cannot say."""
+        if self.counter is None or not self.reads_report(report):
+            return None
+        return self.counter(report)
+
 
 TRIVY: Final[Scanner] = Scanner(
     label="Trivy",
@@ -320,6 +333,8 @@ SEMGREP: Final[Scanner] = Scanner(
     valid_report=valid_semgrep,
     build_command=_build_semgrep_command,
     accepted_returncodes=frozenset({0, 1}),
+    counter=count_semgrep,
+    unfinished_statuses=semgrep_unfinished_statuses,
 )
 GITLEAKS: Final[Scanner] = Scanner(
     label="Gitleaks",

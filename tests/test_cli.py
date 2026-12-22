@@ -16,6 +16,7 @@ from typing_extensions import override
 
 from fakes import RecordedCommand, RecordingRunner, symlink_or_skip
 from warden import aggregate, cli, config
+from warden._parsers import SEMGREP_ERROR_EFFECTS
 from warden._scanners import SCANNERS
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures"
@@ -999,6 +1000,9 @@ def test_a_failed_scanner_cannot_pass_strict_with_a_clean_report(
     "name,text",
     [
         ("semgrep.json", '{"results":[],"errors":[{"level":"error","code":7}]}'),
+        # A type that is accepted, so that only the level is left to reject the entry.
+        ("semgrep.json", '{"results":[],"errors":[{"level":"error","type":"Syntax error"}]}'),
+        ("semgrep.json", '{"results":[],"errors":[{"type":"Syntax error"}]}'),
         ("semgrep.json", "{}"),
         ("semgrep.json", '{"results":null}'),
         ("trivy.json", _trivy_report(Results=[{"Vulnerabilities": {}}])),
@@ -1093,6 +1097,186 @@ def test_a_failed_scanner_keeps_blocking_findings_and_incomplete_coverage(tmp_pa
     }
 
 
+def _semgrep_report(*types: object, level: str = "warn", results: str = "[]") -> str:
+    """One diagnostic per type, with the fields Semgrep 1.189.0 writes for a file."""
+    errors = [
+        {"code": 2, "level": level, "type": kind, "message": "RULE on FILE", "path": f"FILE{n}"}
+        for n, kind in enumerate(types)
+    ]
+    return f'{{"results":{results},"errors":{json.dumps(errors)}}}'
+
+
+def _semgrep_mode(tmp_path: Path, mode: str) -> tuple[list[str], int]:
+    """The flags for auto or local rules, and how Semgrep exits when a rule does not finish.
+
+    Only local rules run with Semgrep's `--strict`, which turns such a diagnostic into exit 2."""
+    if mode == "auto":
+        return [], 0
+    rules = tmp_path / "rules.json"
+    rules.write_text('{"rules":[{"id":"r"}]}')
+    return ["--semgrep-rules", str(rules)], 2
+
+
+@pytest.mark.parametrize(("extra", "status"), [([], 3), (["--no-strict"], 0)])
+@pytest.mark.parametrize("mode", ["auto", "local"])
+@pytest.mark.parametrize(
+    "kind", [name for name, effect in SEMGREP_ERROR_EFFECTS.items() if effect == "unfinished"]
+)
+def test_a_semgrep_rule_that_did_not_finish_makes_the_run_incomplete(
+    tmp_path: Path,
+    capsys: CaptureFixture[str],
+    kind: str,
+    mode: str,
+    extra: list[str],
+    status: int,
+) -> None:
+    """Semgrep exits 0 and calls a timeout a warning, so a rule that never finished on a file,
+    or a file whose findings Semgrep threw away, counted as complete and printed PASS."""
+    project = tmp_path / "project"
+    project.mkdir()
+    flags, returncode = _semgrep_mode(tmp_path, mode)
+    runner = RecordingRunner(
+        returncodes={"semgrep.json": returncode},
+        report_texts={**USABLE_REPORTS, "semgrep.json": _semgrep_report(kind, "Syntax error")},
+    )
+
+    assert _strict(project, runner, "--report-version", "2", *flags, *extra) == status
+
+    data = json.loads((project / "security_audit.json").read_text())
+    assert data["summary"]["tools_run"] == ["Trivy", "Semgrep", "Gitleaks"]
+    assert data["coverage"]["complete"] is False
+    assert data["coverage"]["exit_code"] == status
+    assert data["coverage"]["outcomes"]["Semgrep"]["returncode"] == returncode
+    assert data["coverage"]["outcomes"]["Semgrep"]["valid_report"] is False
+    output = capsys.readouterr().out
+    assert "Warning: Semgrep left at least 1 rule unfinished" in output
+    # Under Semgrep's --strict the unparsed file alone would leave the run incomplete as well.
+    also = "Semgrep did not produce a usable report and " if mode == "local" else ""
+    assert (f"STRICT: {also}Semgrep left at least 1 rule unfinished, so" in output) is (status == 3)
+    assert "malformed records" not in output
+    assert "RULE" not in output and "FILE" not in output
+
+
+def test_an_unfinished_semgrep_rule_keeps_blocking_findings_and_names_every_gap(
+    tmp_path: Path, capsys: CaptureFixture[str]
+) -> None:
+    """Findings win over the rules that did not finish, and one gap must not hide another."""
+    report = _semgrep_report("Timeout", "Timeout", results='[{"extra":{"severity":"ERROR"}}]')
+    runner = RecordingRunner(
+        returncodes={"trivy.json": 7}, report_texts={**USABLE_REPORTS, "semgrep.json": report}
+    )
+
+    assert _strict(tmp_path, runner, "--report-version", "2") == 1
+
+    data = json.loads((tmp_path / "security_audit.json").read_text())
+    assert data["summary"]["total_issues"] == 1
+    assert data["coverage"]["complete"] is False
+    assert data["coverage"]["exit_code"] == 1
+    assert (
+        "STRICT: Trivy did not produce a usable report and Semgrep left at least 2 rules "
+        "unfinished, so the scan is incomplete; to accept an incomplete scan, pass --no-strict."
+    ) in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("other", "returncode", "named"),
+    [
+        (None, 0, False),
+        (None, 2, False),  # what Semgrep's --strict makes of the timeout
+        (None, -9, True),
+        (None, 7, True),
+        ("Missing plugin", 0, False),
+        ("Missing plugin", 2, True),
+        ("Syntax error", 0, False),
+        ("Syntax error", 2, True),  # --strict exits with the code of the last entry, 2 or 3
+        ("Syntax error", 3, True),
+        ("Fatal error", 2, True),
+        ("Rule parse error", 0, True),
+        ("Timeout of a new kind", 0, True),
+    ],
+)
+def test_an_unfinished_semgrep_rule_does_not_hide_that_semgrep_failed_too(
+    tmp_path: Path, capsys: CaptureFixture[str], other: str | None, returncode: int, named: bool
+) -> None:
+    """The output told the user to split the slow file and named nothing else, so the next run
+    failed again, for the reason that had been there all along."""
+    report = _semgrep_report("Timeout", *([] if other is None else [other]))
+    runner = RecordingRunner(
+        returncodes={"semgrep.json": returncode},
+        report_texts={**USABLE_REPORTS, "semgrep.json": report},
+    )
+
+    assert _strict(tmp_path, runner) == 3
+
+    failed = "Semgrep did not produce a usable report and " if named else ""
+    output = capsys.readouterr().out
+    assert f"STRICT: {failed}Semgrep left at least 1 rule unfinished, so" in output
+    assert "Warning: Semgrep left at least 1 rule unfinished" in output
+    broken = other not in (None, "Missing plugin", "Syntax error")
+    assert ("Warning: Semgrep reported errors or malformed records." in output) is broken
+
+
+def test_files_semgrep_cannot_parse_and_rules_it_cannot_run_stay_complete(tmp_path: Path) -> None:
+    """A broken YAML file or a rule for another Semgrep is ordinary, so it must not exit 3."""
+    report = _semgrep_report(
+        "Syntax error",
+        "Other syntax error",
+        "Lexical error",
+        ["PartialParsing", [{"path": "a.js"}]],
+        "Missing plugin",
+        ["IncompatibleRule", {"rule_id": "r"}],
+    )
+    runner = RecordingRunner(report_texts={**USABLE_REPORTS, "semgrep.json": report})
+
+    assert _strict(tmp_path, runner, "--report-version", "2") == 0
+    data = json.loads((tmp_path / "security_audit.json").read_text())
+    assert data["coverage"]["complete"] is True
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        None,
+        7,
+        True,
+        {"Syntax error": 1},
+        [],
+        ["PartialParsing"],
+        [["PartialParsing", []], []],
+        [{}, {}],
+        "",
+        "syntax error",
+        "Timeout of a new kind",
+        "x" * 1_000_000,
+        "Rule parse error",
+    ],
+    ids=lambda kind: ascii(kind)[:30],
+)
+def test_a_semgrep_diagnostic_of_no_known_type_is_a_gap_and_not_a_traceback(
+    tmp_path: Path, capsys: CaptureFixture[str], kind: object
+) -> None:
+    """`type` is a string or a pair in Semgrep's schema. Anything else, or a type a later Semgrep
+    adds, may mean an unfinished rule, and a list is not hashable."""
+    runner = RecordingRunner(
+        report_texts={**USABLE_REPORTS, "semgrep.json": _semgrep_report(kind, level="info")}
+    )
+
+    assert _strict(tmp_path, runner, "--report-version", "2") == 3
+    data = json.loads((tmp_path / "security_audit.json").read_text())
+    assert data["coverage"]["outcomes"]["Semgrep"]["valid_report"] is False
+    output = capsys.readouterr().out
+    assert "Warning: Semgrep reported errors or malformed records." in output
+    assert "STRICT: Semgrep did not produce a usable report" in output
+
+
+def test_a_semgrep_diagnostic_without_a_type_is_a_gap(tmp_path: Path) -> None:
+    """Semgrep's schema requires `type`, so without one nothing says the rules finished."""
+    report = '{"results":[],"errors":[{"level":"warning"}]}'
+    runner = RecordingRunner(report_texts={**USABLE_REPORTS, "semgrep.json": report})
+
+    assert _strict(tmp_path, runner) == 3
+
+
 def test_private_output_is_exclusive_and_never_touches_the_source(tmp_path: Path) -> None:
     """IO-001. A new attempt cannot publish a previous attempt's aggregate."""
     source = tmp_path / "source"
@@ -1149,7 +1333,7 @@ def test_explicit_unknown_and_warning_diagnostics_preserve_complete_coverage(
         report_texts={
             **USABLE_REPORTS,
             "trivy.json": _trivy_report(Results=[{"Vulnerabilities": [{"Severity": "UNKNOWN"}]}]),
-            "semgrep.json": '{"results":[],"errors":[{"level":"warning"}]}',
+            "semgrep.json": '{"results":[],"errors":[{"level":"warn","type":"Syntax error"}]}',
         }
     )
     assert _strict(tmp_path, runner) == 0

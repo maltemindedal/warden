@@ -116,12 +116,39 @@ makes coverage incomplete. Warden still counts readable findings.
 
 All report lists described here must contain objects. Semgrep must have
 `results`. If present, `errors` must contain only warning or informational
-diagnostics (`warning`, `warn` or `info`, case insensitive). Gitleaks writes
+diagnostics (`warning`, `warn` or `info`, case insensitive) of a type listed
+as accepted [below](#semgrep-diagnostics). Gitleaks writes
 an array. ZAP needs `site` and an `alerts` list for each site. A missing or unrecognized Trivy or Semgrep
 severity or ZAP risk code makes coverage incomplete. An explicit `UNKNOWN`
 severity remains valid. Findings from readable records still count even
 when a sibling fails validation. These checks do not certify every field,
 the number of files analyzed or the adequacy of the selected rules.
+
+#### Semgrep diagnostics
+
+Semgrep calls a rule that timed out a warning and still exits `0`, so Warden
+reads the `type` of each entry in `errors` as well as its `level`. This holds
+with the default rules and with `--semgrep-rules`.
+
+| Semgrep `type` | Meaning | Coverage |
+| --- | --- | --- |
+| `Timeout`, `Out of memory`, `Stack overflow`, `Too many matches`, `Internal matching error`, `Fixpoint timeout`, `Timeout during interfile analysis`, `OOM during interfile analysis` | A rule stopped early on a file, or Semgrep dropped findings it had made. | Incomplete |
+| `Lexical error`, `Syntax error`, `Other syntax error`, `PartialParsing` | Semgrep could not parse a file, or part of one. | Accepted |
+| `Missing plugin`, `Incompatible rule`, `IncompatibleRule`, `DependencyResolutionError`, `SemgrepWarning` | A rule needs another edition or version of Semgrep, or the entry is a notice. | Accepted |
+| Any other type, or none | The rules or the run failed, or the type is new to Warden. | Incomplete |
+
+Semgrep stops a rule on a file after 5 seconds and skips the remaining rules
+on that file after three timeouts, without naming them. It drops every finding
+in a file that has more than 10,000 matches of the loaded rules. An accepted
+entry can still hide a finding: nothing was checked in the code Semgrep
+could not parse. With `--semgrep-rules`, Semgrep itself runs with `--strict`
+and exits with an unaccepted status for a file it could not fully parse, so
+that run is incomplete.
+
+Semgrep also limits its data-flow analysis of each function. It lists the
+functions it gave up on under `time.fixpoint_timeouts` in `semgrep.json`, not
+in `errors`. They occur in ordinary code, depend on the speed of the machine
+and do not make coverage incomplete.
 
 ### `findings`
 

@@ -135,6 +135,10 @@ still download data, and exclusions and inline suppressions still apply.
   off in `.warden.yaml` are out of scope unless DAST is required. With `--no-strict`, a missing or
   crashed scanner or an ordinary JSON syntax error can produce a warning and
   a `PASS`. [Report input checks](report-format.md#input-files) still apply.
+  A Semgrep report that lists a rule as unfinished (a timeout, a memory limit or too
+  many matches) counts as incomplete in the same way, with
+  `STRICT: Semgrep left at least 1 rule unfinished, so the scan is incomplete; to accept an incomplete scan, pass --no-strict.`
+  See [Semgrep diagnostics](report-format.md#semgrep-diagnostics).
   The opt-out is a flag and not a config key on purpose: an older Warden, where strict
   was opt-in, rejects `--no-strict` with exit `2`, where it would ignore an unknown
   key.
@@ -182,7 +186,7 @@ still download data, and exclusions and inline suppressions still apply.
 | `0` | No Critical or High findings. Printed as `PASS`. |
 | `1` | A rejected `--semgrep-rules` bundle or disabled Semgrep with this flag stops the audit before scanning. Oversized reports, links, nonregular reports, duplicate JSON keys and non-finite numbers fail aggregation even with `--no-strict`. A policy rejected by `--strict-config` stops the run before any scan or write. A Critical or High finding prints `FAIL` and also exits `1`. Other failures occur when a path Warden owns cannot be used (`.security_reports` is a regular file, a report in it is a directory, `security_audit.json` is a directory) or a report is more JSON than Python can parse (nested past about 1,000 levels on Python 3.11 or 10,000 from 3.12, or holding an integer of more than 4,300 digits), which may hold findings, reported once every scanner has run. Both of the last two are printed as `warden: error: ...` on stderr, and neither writes `security_audit.json`. Any other path Warden cannot look up, write or delete ends the run the same way, as `warden: error: <path>: <reason>`. |
 | `2` | Invalid arguments, including `--strict-config` without `--config`, a `--project-root` that is not an existing directory or that cannot be looked up (`warden: error: --project-root <path> cannot be looked up: <reason>`), and a `--project-root` or `--config` that cannot be resolved because it is a symbolic link loop (`warden: error: argument --config: cannot resolve <path>: symbolic link loop`). Nothing is scanned or written. |
-| `3` | No finding failed the build, but execution or report validation failed, a target was refused or required and absent, no scanner ran, or a config file could not be read. Printed as `INCOMPLETE` in the summary, then a `STRICT:` line and `AUDIT INCOMPLETE!`. Never with `--no-strict`. The report is still written. |
+| `3` | No finding failed the build, but execution or report validation failed, a Semgrep rule did not finish, a target was refused or required and absent, no scanner ran, or a config file could not be read. Printed as `INCOMPLETE` in the summary, then a `STRICT:` line and `AUDIT INCOMPLETE!`. Never with `--no-strict`. The report is still written. |
 
 Medium, Low, Info and explicit Unknown findings never trigger a finding failure.
 Missing or unrecognized severity values instead make coverage incomplete. The

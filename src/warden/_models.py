@@ -33,6 +33,14 @@ class ReportSummaryDict(TypedDict):
     tools_run: list[str]
 
 
+class ScanCounts(TypedDict):
+    """What a scanner's own report says about how much it checked."""
+
+    unfinished_rules: int
+    """How many times the report says a rule stopped early. It can be fewer than the rules that
+    did: Semgrep skips a file's remaining rules after three timeouts and names none of them."""
+
+
 class ScannerOutcome(TypedDict):
     returncode: int | None
     accepted: bool

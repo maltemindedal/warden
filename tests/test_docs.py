@@ -15,7 +15,13 @@ from semgrep.semgrep_interfaces.semgrep_output_v1 import MatchSeverity
 
 from warden import aggregate, cli, config
 from warden._models import DEFAULT_FAIL_ON_SEVERITIES
-from warden._parsers import SEVERITY_ALIASES, SEVERITY_RANK, ZAP_RISK_MAP, normalize_severity
+from warden._parsers import (
+    SEMGREP_ERROR_EFFECTS,
+    SEVERITY_ALIASES,
+    SEVERITY_RANK,
+    ZAP_RISK_MAP,
+    normalize_severity,
+)
 from warden._scanners import CATEGORY_ORDER, SCANNERS, ZAP_IMAGE
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,6 +73,13 @@ def test_the_severity_tables_in_the_report_format_reference_match_the_parser_map
     _require(REPORT_DOC, _table("| Source value | Becomes |", sources))
     risk = [(f"`{code}`", f"`{severity}`") for code, severity in ZAP_RISK_MAP.items()]
     _require(REPORT_DOC, _table("| `riskcode` | Becomes |", risk))
+
+
+@pytest.mark.parametrize("effect", ["unfinished", "unparsed", "notice"])
+def test_the_report_format_reference_lists_the_semgrep_error_types_by_effect(effect: str) -> None:
+    """A user whose scan exits 3 looks up there which `type` in `errors` caused it."""
+    names = [name for name, known in SEMGREP_ERROR_EFFECTS.items() if known == effect]
+    _require(REPORT_DOC, f"| {_code(names)} |")
 
 
 def test_the_report_format_reference_lists_each_scanners_report_file_and_category() -> None:

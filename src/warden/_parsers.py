@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Final, cast
+from collections.abc import Container, Mapping
+from typing import Final, Literal, cast
 
 from ._json import as_mapping, get_int, get_string, iter_mappings
-from ._models import Finding, Severity
+from ._models import Finding, ScanCounts, Severity
 
 SEVERITY_ALIASES: Final[dict[str, Severity]] = {
     "CRIT": "CRITICAL",
@@ -34,6 +34,44 @@ ZAP_RISK_MAP: Final[dict[str, Severity]] = {
     "1": "LOW",
     "0": "INFO",
 }
+
+SemgrepErrorEffect = Literal["unfinished", "unparsed", "notice", "failed"]
+SEMGREP_ERROR_EFFECTS: Final[dict[str, SemgrepErrorEffect]] = {
+    # A rule stopped early or its findings in a file were dropped. Semgrep calls most of these
+    # warnings and exits 0.
+    "Timeout": "unfinished",
+    "Out of memory": "unfinished",
+    "Stack overflow": "unfinished",
+    "Too many matches": "unfinished",
+    "Internal matching error": "unfinished",
+    "Fixpoint timeout": "unfinished",
+    "Timeout during interfile analysis": "unfinished",
+    "OOM during interfile analysis": "unfinished",
+    # A file, or part of one, that Semgrep could not parse: one broken YAML file is enough.
+    "Lexical error": "unparsed",
+    "Syntax error": "unparsed",
+    "Other syntax error": "unparsed",
+    "PartialParsing": "unparsed",
+    # A rule meant for another edition or version of Semgrep, or no lost result at all.
+    "Missing plugin": "notice",
+    "Incompatible rule": "notice",
+    "IncompatibleRule": "notice",
+    "DependencyResolutionError": "notice",
+    "SemgrepWarning": "notice",
+    # The rules or the run itself are broken.
+    "Invalid YAML": "failed",
+    "Rule parse error": "failed",
+    "Pattern parse error": "failed",
+    "PatternParseError": "failed",
+    "InvalidRuleSchemaError": "failed",
+    "UnknownLanguageError": "failed",
+    "AST builder error": "failed",
+    "SemgrepError": "failed",
+    "Fatal error": "failed",
+    "Semgrep match found": "failed",
+}
+"""What each `type` in Semgrep's `errors` says about coverage. A type that is not here may be a
+new way to lose findings, so it counts against the report like `failed`."""
 
 
 def normalize_severity(value: object) -> Severity:
@@ -102,8 +140,26 @@ def valid_trivy(report: object) -> bool:
     )
 
 
-def valid_semgrep(report: object) -> bool:
-    """A rule configuration failure can leave empty results and error diagnostics."""
+def _semgrep_error_effect(error: Mapping[str, object]) -> SemgrepErrorEffect | None:
+    """`type` is a name, or a pair of a name and its details. `None` is a type nobody classified."""
+    kind = error.get("type")
+    if isinstance(kind, list):
+        pair = cast(list[object], kind)
+        kind = pair[0] if len(pair) == 2 else None
+    return SEMGREP_ERROR_EFFECTS.get(kind) if isinstance(kind, str) else None
+
+
+def count_semgrep(report: object) -> ScanCounts:
+    root = as_mapping(report) or {}
+    effects = [_semgrep_error_effect(error) for error in iter_mappings(root.get("errors"))]
+    return ScanCounts(unfinished_rules=effects.count("unfinished"))
+
+
+def valid_semgrep(report: object, *, accepted: Container[object] = ("unparsed", "notice")) -> bool:
+    """A failed rule configuration or an unfinished rule can leave empty results behind.
+
+    Semgrep's `level` cannot tell: a rule that timed out is a warning, like a file it could not
+    fully parse. The type decides, and the level can only make it worse."""
     root = as_mapping(report)
     if root is None or not _records(root.get("results")):
         return False
@@ -114,8 +170,20 @@ def valid_semgrep(report: object) -> bool:
     errors = root.get("errors", [])
     return _records(errors) and all(
         (get_string(error, "level") or "").lower() in {"warning", "warn", "info"}
+        and _semgrep_error_effect(error) in accepted
         for error in iter_mappings(errors)
     )
+
+
+def semgrep_unfinished_statuses(report: object) -> frozenset[int]:
+    """The exit statuses that need no explanation beyond the unfinished rules in `report`. None do
+    when it holds anything worse. Semgrep's `--strict` fails on any entry, with status 2 for an
+    unfinished rule, so there a file that it could not parse is a reason of its own."""
+    if valid_semgrep(report, accepted=("unfinished",)):
+        return frozenset({0, 1, 2})
+    if valid_semgrep(report, accepted=("unfinished", "unparsed", "notice")):
+        return frozenset({0, 1})
+    return frozenset()
 
 
 def valid_gitleaks(report: object) -> bool:

@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from fakes import RecordedCommand, RecordingRunner
-from warden import cli
+from warden import cli, tooling
+from warden._models import CommandResult
 from warden._scanners import SCANNERS, ZAP_IMAGE, Scanner
 
 
@@ -366,6 +367,59 @@ def test_a_project_git_config_cannot_run_a_command_during_a_semgrep_scan(
 
     subprocess.run(["git", "ls-files"], cwd=project, check=True, capture_output=True, timeout=30)
     _assert_the_scan_finds_the_print_and_runs_nothing(tmp_path, project, marker)
+
+
+def test_a_file_whose_findings_semgrep_drops_does_not_pass_the_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real CLI exits 0 after dropping every finding of a file with over 10,000 matches.
+
+    The runner swaps the registry's rules for a local one and leaves the rest of the default
+    command alone, so this needs no network and no `--strict`."""
+    if shutil.which("semgrep") is None:
+        pytest.skip("semgrep is not on PATH")
+    monkeypatch.setenv("SEMGREP_SETTINGS_FILE", str(tmp_path / "settings.yml"))
+    monkeypatch.delenv("SEMGREP_APP_TOKEN", raising=False)
+    project = tmp_path / "source"
+    project.mkdir()
+    (project / "many.py").write_text("print(1)\n" * 10_001, encoding="utf-8")
+    (project / ".warden.yaml").write_text(
+        "tools:\n  trivy: false\n  gitleaks: false\n", encoding="utf-8"
+    )
+    local = [f"--config={_local_rules(tmp_path)}", "--metrics=off", "--disable-version-check"]
+    returncodes: list[int | None] = []
+
+    def run_with_local_rules(
+        args: list[str],
+        *,
+        cwd: Path,
+        env_overrides: dict[str, str] | None = None,
+        timeout: float | None = None,
+        project_root: Path | None = None,
+    ) -> CommandResult:
+        at = args.index("--config=auto")
+        result = tooling.run_subprocess(
+            [*args[:at], *local, *args[at + 1 :]],
+            cwd=cwd,
+            env_overrides=env_overrides,
+            timeout=timeout,
+            project_root=project_root,
+        )
+        returncodes.append(result.returncode)
+        return result
+
+    status = cli.main(
+        ["--project-root", str(project), "--report-version", "2", "--timeout", "60"],
+        runner=run_with_local_rules,
+    )
+
+    raw = json.loads((project / ".security_reports/semgrep.json").read_text(encoding="utf-8"))
+    assert returncodes == [0]
+    assert raw["results"] == []
+    assert [error["type"] for error in raw["errors"]] == ["Too many matches"]
+    assert status == cli.EXIT_INCOMPLETE
+    report = json.loads((project / "security_audit.json").read_text(encoding="utf-8"))
+    assert report["coverage"]["complete"] is False
 
 
 @pytest.mark.skipif(os.name != "posix", reason="uses the POSIX scripts directory and system PATH")

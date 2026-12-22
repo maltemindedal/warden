@@ -1,16 +1,19 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import json
 import time
+import typing
 from pathlib import Path
 
 import pytest
+from semgrep.semgrep_interfaces.semgrep_output_v1 import ErrorType
 
 from fakes import RecordingRunner
 from warden import tooling
 from warden._models import Finding
-from warden._parsers import parse_zap
+from warden._parsers import SEMGREP_ERROR_EFFECTS, parse_zap
 from warden._scanners import CATEGORY_ORDER, SCANNERS, ZAP, Scanner, rewrite_zap_target, url_problem
 from warden._summary import judge
 from warden.config import resolve_config
@@ -97,6 +100,28 @@ def test_each_scanner_reads_the_shape_of_its_own_fixture_report() -> None:
         assert scanner.valid_report(raw_report)
         assert not scanner.reads_report(other_shape)
         assert not scanner.reads_report(None)
+
+
+class _AnyPayload(list[object]):
+    """Stands in for whatever a variant of `ErrorType` carries: only its name matters here."""
+
+    def to_json(self) -> None:
+        return None
+
+
+def test_every_error_type_of_the_locked_semgrep_has_a_decided_effect_on_coverage() -> None:
+    """Semgrep calls a rule that timed out a warning, so its level cannot say what a type means.
+
+    A new type counts as a gap until it is classified, which fails strict runs: look up what it
+    means in Semgrep's Core_error.ml and Core_scan.ml, then add it to the table. A type that
+    Semgrep renames shows up here too, instead of going stale."""
+    names: set[str] = set()
+    for variant in typing.get_args(typing.get_type_hints(ErrorType)["value"]):
+        value = variant(_AnyPayload()) if dataclasses.fields(variant) else variant()
+        written = value.to_json()
+        names.add(written if isinstance(written, str) else written[0])
+
+    assert names == set(SEMGREP_ERROR_EFFECTS)
 
 
 def test_every_scanner_runs_through_the_same_interface(tmp_path: Path) -> None:
