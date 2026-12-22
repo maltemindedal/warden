@@ -1,16 +1,35 @@
-#!/usr/bin/env bash
+#!/bin/bash
 set -euo pipefail
+
+# The current directory is the project being scanned, and it is what an empty or relative entry
+# of PATH or PYTHONPATH means. Bash itself comes from /bin for the same reason, and nothing
+# here needs a program before PATH is reduced.
+absolute_entries() {
+	local unread="$1:" entry kept=""
+	while [ -n "$unread" ]; do
+		entry="${unread%%:*}"
+		unread="${unread#*:}"
+		case "$entry" in
+			/*) kept="$kept:$entry" ;;
+		esac
+	done
+	printf '%s' "${kept#:}"
+}
+PATH="$(absolute_entries "$PATH")"
+PATH="${PATH:-/dev/null}" # an empty PATH is the current directory too
 
 # Extensionless entrypoint so users can run: warden
 
 # If this script is installed via symlink (common on Linux/Docker), resolve the
 # real directory so we can find warden.sh reliably.
 SOURCE="${BASH_SOURCE[0]}"
+# Without a slash the expansions below would leave the file name in place.
+[[ "$SOURCE" != */* ]] && SOURCE="./$SOURCE"
 while [ -h "$SOURCE" ]; do
-	DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+	DIR="$(cd -P "${SOURCE%/*}/" && pwd)"
 	SOURCE="$(readlink "$SOURCE")"
 	[[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
 done
 
-SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+SCRIPT_DIR="$(cd -P "${SOURCE%/*}/" && pwd)"
 exec "$SCRIPT_DIR/warden.sh" "$@"

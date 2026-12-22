@@ -14,7 +14,7 @@ Warden runs Trivy, Semgrep, Gitleaks and optional OWASP ZAP over a project, merg
   ```
 
 - One test: `uv run pytest tests/test_scanners.py::test_registry_holds_the_documented_scanners_in_report_order`, or by keyword: `uv run pytest -k gitleaks`
-- Linux replay of the gate (Docker, about 25 s, expect exactly 12 skips: the Windows backslash, current directory and batch wrapper tests, the PowerShell installer test (no pwsh), the four project git tests (no git), the Gitleaks integration test and the flag checks for Trivy, Gitleaks and Docker, which the image lacks). Off Linux, `tests/test_action.py` and the `sha256sum` tests in `tests/test_install.py` skip while CI runs them, so run this after touching `action.yml` or `install.sh`:
+- Linux replay of the gate (Docker, about 25 s, expect exactly 14 skips: the Windows backslash, current directory and batch wrapper tests, the PowerShell installer and wrapper tests (no pwsh), the four project git tests (no git), the Gitleaks integration test and the flag checks for Trivy, Gitleaks and Docker, which the image lacks). Off Linux, `tests/test_action.py` and the `sha256sum` tests in `tests/test_install.py` skip while CI runs them, so run this after touching `action.yml` or `install.sh`:
 
   ```bash
   docker run --rm -v "$PWD:/src:ro" -e UV_LOCKED=1 ghcr.io/astral-sh/uv:python3.11-trixie-slim bash -c 'mkdir /w && tar -C /src --exclude=./.venv -cf - . | tar -C /w -xf - && cd /w && uv sync --locked -q && uv run ruff format --check . && uv run ruff check . && uv run ty check && uv run pytest -q && .agents/skills/verify-warden/scripts/verify.sh offline'
@@ -107,7 +107,7 @@ When a reviewer corrects an agent, fix the mistake and add its rule here. A rule
 - Release-age cooldowns were added in #9, cut in #18 because they blocked a security fix, and removed in #22: keep them out of `pyproject.toml`, the installers and `dependabot.yml`, and take a blocked-fix trade-off to the owner. The self-scan's Medium "missing dependency cooldown" findings follow from that decision and do not fail the gate.
 - The Trivy download in `docker build` can time out (curl exit 28): rerun the build. BuildKit's `SecretsUsedInArgOrEnv` warning on `GIT_CONFIG_KEY_0` is a false positive; that variable turns off the scanned repo's `core.fsmonitor`.
 - `install.sh`, `bin/warden` and `bin/warden.sh` stay mode `100755` (lost once, restored in `853f891`).
-- Check both `native` jobs before merging. Windows x64 covers the wrapper help path, synthetic uv archives and local Semgrep scans. Apple Silicon also runs the offline verifier. Report untested paths such as full native installation, Windows process cleanup and active scans.
+- Check both `native` jobs before merging. Windows x64 covers the wrapper help path and Python fallback, synthetic uv archives and local Semgrep scans. Apple Silicon also runs the offline verifier. Report untested paths such as full native installation, Windows process cleanup and active scans.
 - Semgrep 1.189.0, the locked version, serializes `MEDIUM` as well as `ERROR` and `WARNING`. `tests/fixtures/semgrep.json` still shows `WARNING`. `SEVERITY_ALIASES` maps both vocabularies, so keep both.
 - `ruff format` skips `*.md` on purpose. Ruff 0.17.8, the locked version, formats Python code blocks inside Markdown. Edit Markdown by hand.
 - No check is required on `main`, so `gh pr merge` succeeds with red checks: confirm `quality` and `scan` are green first.

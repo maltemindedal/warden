@@ -102,7 +102,7 @@ check `coverage.outcomes` with `--report-version 2`. For older reports
 `tools_run` only tells you which files passed the outer JSON shape check:
 
 ```bash
-python -c "import json;print(json.load(open('security_audit.json'))['summary']['tools_run'])"
+python -I -c "import json;print(json.load(open('security_audit.json'))['summary']['tools_run'])"
 ```
 
 ## ZAP is skipped even though I passed `--url`

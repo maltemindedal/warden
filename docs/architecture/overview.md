@@ -289,8 +289,12 @@ project's own `.git/config`.
 
 `bin/` holds shell, PowerShell, and batch wrappers that locate the project root
 and delegate to the installed CLI, preferring `uv run` and falling back to
-`python -m warden`. They exist so the tool is runnable from a plain checkout
-without installation. They add no behaviour of their own.
+`python -P -m warden`. They exist so the tool is runnable from a plain checkout
+without installation. They add no scan behaviour of their own. They only keep the
+scanned project's programs and Python files from running: `-P` leaves the current
+directory off the import path, and the shell and PowerShell wrappers use and pass
+on only the absolute entries of `PATH` and `PYTHONPATH`. The shell wrappers start
+with `/bin/bash`, so that bash is not looked up on `PATH` either.
 
 ## Trust boundaries in CI
 

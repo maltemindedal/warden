@@ -35,7 +35,8 @@ manual dispatch. It has three jobs, with `native` running on two platforms.
   and that no program is started and no Python loaded from the project.
   Both runners must complete clean and blocking Semgrep scans with a local
   rule. macOS also checks the shell launcher and offline fixtures. Windows
-  checks the command and PowerShell wrappers, the other entry points' help
+  checks the command and PowerShell wrappers, that the PowerShell wrapper
+  without uv runs none of the project's Python, the other entry points' help
   output, and uv bootstrap verification with synthetic ZIPs. These checks
   use a locked project environment. They do not run a full native install,
   modify user profiles, or verify every scanner on both systems.

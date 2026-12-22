@@ -99,6 +99,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv run warden-aggregate --help
 
+      - name: Check that the PowerShell wrapper never runs the project's Python
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          log="$(mktemp)"
+          uv run pytest -q -rs --color=no \
+            tests/test_wrappers.py::test_the_powershell_wrapper_never_runs_the_scanned_projects_python | tee "$log"
+          if grep -q '^SKIPPED ' "$log"; then
+            echo "::error::The PowerShell wrapper test must run."
+            exit 1
+          fi
+
       - name: Check Apple Silicon launcher and installed commands
         if: runner.os == 'macOS'
         run: |
