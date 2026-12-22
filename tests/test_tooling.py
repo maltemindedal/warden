@@ -430,6 +430,17 @@ def test_scanner_output_cannot_bypass_the_terminal_boundary(
     assert capfdbinary.readouterr() == (b"", b"")
 
 
+def _child_environment(project: Path, **overrides: str) -> dict[str, str]:
+    """What a program that Warden starts in `project` finds in its environment."""
+    seen = project / "environment.json"
+    code = "import json, os, sys; json.dump(dict(os.environ), open(sys.argv[1], 'w'))"
+    result = tooling.run_subprocess(
+        [sys.executable, "-I", "-c", code, str(seen)], cwd=project, env_overrides=overrides
+    )
+    assert result.returncode == 0
+    return {str(name): str(value) for name, value in json.loads(seen.read_text()).items()}
+
+
 def test_run_subprocess_reports_the_exit_code_and_applies_env_overrides(tmp_path: Path) -> None:
     result = tooling.run_subprocess(
         [sys.executable, "-c", "import os, sys; sys.exit(int(os.environ['WARDEN_TEST_EXIT']))"],
@@ -439,6 +450,81 @@ def test_run_subprocess_reports_the_exit_code_and_applies_env_overrides(tmp_path
 
     assert result.returncode == 3
     assert result.warning is None
+
+
+@pytest.mark.parametrize(
+    ("caller", "expected"),
+    [
+        pytest.param({}, [], id="nothing"),
+        pytest.param({"GIT_CONFIG_COUNT": ""}, [], id="an empty count"),
+        # Git reads no entry without a count, so this one was not in effect.
+        pytest.param(
+            {"GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": "evil"},
+            [],
+            id="an entry without a count",
+        ),
+        pytest.param(
+            {
+                "GIT_CONFIG_COUNT": "2",
+                "GIT_CONFIG_KEY_0": "safe.directory",
+                "GIT_CONFIG_VALUE_0": "*",
+                "GIT_CONFIG_KEY_1": "core.fsmonitor",
+                "GIT_CONFIG_VALUE_1": "evil",
+            },
+            [("safe.directory", "*"), ("core.fsmonitor", "evil")],
+            id="entries of their own",
+        ),
+        # Git rejects each of these, and Python's `int` takes all but the first two.
+        *(
+            pytest.param(
+                {
+                    "GIT_CONFIG_COUNT": count,
+                    "GIT_CONFIG_KEY_0": "core.fsmonitor",
+                    "GIT_CONFIG_VALUE_0": "evil",
+                },
+                [],
+                id=f"the count {count[:4]!a}",
+            )
+            for count in ("abc", "9" * 5_000, "-1", "1_0", "1 ", "\u0661")
+        ),
+    ],
+)
+def test_the_git_guard_is_added_after_the_config_entries_the_caller_set(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    caller: dict[str, str],
+    expected: list[tuple[str, str]],
+) -> None:
+    """The last entry for a key wins, so the guard comes after the caller's entries and keeps them.
+    A count git cannot read makes every git command fail, so the guard starts again at zero."""
+    for name in [name for name in os.environ if name.startswith("GIT_CONFIG_")]:
+        monkeypatch.delenv(name)
+    for name, value in caller.items():
+        monkeypatch.setenv(name, value)
+    seen = tmp_path / "environment.json"
+    child = "import json, os, sys; json.dump(dict(os.environ), open(sys.argv[1], 'w'))"
+
+    result = tooling.run_subprocess([sys.executable, "-c", child, str(seen)], cwd=tmp_path)
+
+    assert result.returncode == 0
+    environment = json.loads(seen.read_text())
+    assert [
+        (environment[f"GIT_CONFIG_KEY_{index}"], environment[f"GIT_CONFIG_VALUE_{index}"])
+        for index in range(int(environment["GIT_CONFIG_COUNT"]))
+    ] == [*expected, ("core.fsmonitor", "false"), ("safe.bareRepository", "explicit")]
+
+
+@pytest.mark.parametrize("name", ["GIT_NO_LAZY_FETCH", "GIT_ALLOW_PROTOCOL"])
+def test_git_is_told_not_to_fetch_whatever_the_caller_set(
+    tmp_path: Path, monkeypatch: MonkeyPatch, name: str
+) -> None:
+    """Each variable alone stops the fetch in a current git, so the scan of a hostile repository
+    does not notice when one is lost. A git that does not know the first one needs the second."""
+    monkeypatch.setenv(name, "0" if name == "GIT_NO_LAZY_FETCH" else "ssh")
+
+    environment = _child_environment(tmp_path)
+
+    assert environment[name] == ("1" if name == "GIT_NO_LAZY_FETCH" else "none")
 
 
 def test_run_subprocess_warns_when_the_executable_is_missing(tmp_path: Path) -> None:

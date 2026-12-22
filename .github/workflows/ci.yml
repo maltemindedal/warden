@@ -111,9 +111,11 @@ jobs:
         run: |
           log="$(mktemp)"
           uv run pytest -q -rs --color=no \
-            tests/test_scanner_flags.py::test_semgrep_checks_local_rules_with_metrics_disabled | tee "$log"
+            tests/test_scanner_flags.py::test_semgrep_checks_local_rules_with_metrics_disabled \
+            tests/test_scanner_flags.py::test_a_project_git_config_cannot_run_a_command_during_a_semgrep_scan \
+            | tee "$log"
           if grep -q '^SKIPPED ' "$log"; then
-            echo "::error::The native scanner test must run."
+            echo "::error::The native scanner tests must run."
             exit 1
           fi
 

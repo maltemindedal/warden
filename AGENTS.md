@@ -14,7 +14,7 @@ Warden runs Trivy, Semgrep, Gitleaks and optional OWASP ZAP over a project, merg
   ```
 
 - One test: `uv run pytest tests/test_scanners.py::test_registry_holds_the_documented_scanners_in_report_order`, or by keyword: `uv run pytest -k gitleaks`
-- Linux replay of the gate (Docker, about 25 s, expect exactly 6 skips: the Windows backslash test, the PowerShell installer test (no pwsh), the Gitleaks integration test and the flag checks for Trivy, Gitleaks and Docker, which the image lacks). Off Linux, `tests/test_action.py` and the `sha256sum` tests in `tests/test_install.py` skip while CI runs them, so run this after touching `action.yml` or `install.sh`:
+- Linux replay of the gate (Docker, about 25 s, expect exactly 10 skips: the Windows backslash test, the PowerShell installer test (no pwsh), the four project git tests (no git), the Gitleaks integration test and the flag checks for Trivy, Gitleaks and Docker, which the image lacks). Off Linux, `tests/test_action.py` and the `sha256sum` tests in `tests/test_install.py` skip while CI runs them, so run this after touching `action.yml` or `install.sh`:
 
   ```bash
   docker run --rm -v "$PWD:/src:ro" -e UV_LOCKED=1 ghcr.io/astral-sh/uv:python3.11-trixie-slim bash -c 'mkdir /w && tar -C /src --exclude=./.venv -cf - . | tar -C /w -xf - && cd /w && uv sync --locked -q && uv run ruff format --check . && uv run ruff check . && uv run ty check && uv run pytest -q && .agents/skills/verify-warden/scripts/verify.sh offline'

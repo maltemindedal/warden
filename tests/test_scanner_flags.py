@@ -226,6 +226,148 @@ def test_semgrep_checks_local_rules_with_metrics_disabled(
         assert [f["rule_id"] for f in report["findings"]] == ["local-print"] * expected
 
 
+def _only_the_projects_git_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Drop every git setting of the host. The image sets a guard for every process, and a test
+    must not lean on it. Returns the user's own config file, which is empty."""
+    for tool in ("semgrep", "git"):
+        if shutil.which(tool) is None:
+            pytest.skip(f"{tool} is not on PATH")
+    for name in [name for name in os.environ if name.startswith("GIT_")]:
+        monkeypatch.delenv(name)
+    user_config = tmp_path / "gitconfig"
+    user_config.touch()
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(user_config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("SEMGREP_SETTINGS_FILE", str(tmp_path / "settings.yml"))
+    monkeypatch.setenv("SEMGREP_SEND_METRICS", "off")
+    monkeypatch.delenv("SEMGREP_APP_TOKEN", raising=False)
+    return user_config
+
+
+def _assert_the_scan_finds_the_print_and_runs_nothing(
+    tmp_path: Path, project: Path, marker: Path
+) -> None:
+    """`marker` is what the project's command writes. Plain git must have run it already."""
+    assert marker.exists(), "the project is harmless, so the scan below would prove nothing"
+    marker.unlink()
+    policy = tmp_path / "policy.yaml"
+    policy.write_text("tools:\n  trivy: false\n  gitleaks: false\n  zap: false\n", encoding="utf-8")
+    destination = tmp_path / "result"
+    status = cli.main(
+        ["--project-root", str(project), "--config", str(policy), "--output-dir", str(destination)]
+        + ["--semgrep-rules", str(_local_rules(tmp_path)), "--report-version", "2"]
+        + ["--dast", "disabled", "--timeout", "60"]
+    )
+
+    assert not marker.exists()
+    report = json.loads((destination / "security_audit.json").read_text(encoding="utf-8"))
+    assert report["coverage"]["complete"] is True
+    assert [(f["file"], f["rule_id"]) for f in report["findings"]] == [
+        ("example.py", "local-print")
+    ]
+    assert status == 1
+
+
+@pytest.mark.parametrize("missing", ["an ignore file", "a directory of a sparse index"])
+def test_a_project_cannot_make_git_fetch_during_a_semgrep_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    """Git fetches an object that a partial clone lacks as soon as it needs it, and starts the
+    `core.sshCommand` of the project's `.git/config` to do so. Listing files is enough: git reads
+    a `.gitignore` that is not on disk from the index, and expands a sparse index from its trees.
+    `core.fsmonitor=false` does nothing about that."""
+    _only_the_projects_git_config(tmp_path, monkeypatch)
+    project = tmp_path / "project"
+    (project / "sub").mkdir(parents=True)
+    (project / "example.py").write_text("print(42)\n", encoding="utf-8")
+    (project / "sub" / "other.py").write_text("x = 1\n", encoding="utf-8")
+    (project / ".gitignore").write_text("*.log\n", encoding="utf-8")
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.test", *args],
+            cwd=project,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        ).stdout.strip()
+
+    git("init", "-q", ".")
+    git("add", "-A")
+    git("commit", "-q", "-m", "x")
+    if missing == "an ignore file":
+        lost = git("rev-parse", "HEAD:.gitignore")
+        git("update-index", "--skip-worktree", ".gitignore")
+        (project / ".gitignore").unlink()
+    else:
+        lost = git("rev-parse", "HEAD:sub")
+        git("sparse-checkout", "set", "--cone", "--sparse-index")
+    marker = tmp_path / "the-project-ran-a-command"
+    for key, value in (
+        ("core.repositoryFormatVersion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.url", "ssh://host.invalid/x"),
+        ("protocol.allow", "always"),
+        ("core.sshCommand", f"echo ran >>'{marker.as_posix()}'; false"),
+    ):
+        git("config", key, value)
+    lost_object = project / ".git" / "objects" / lost[:2] / lost[2:]
+    lost_object.chmod(0o600)  # git writes it read-only, and Windows does not delete such a file
+    lost_object.unlink()
+
+    # Semgrep runs both. The one that needs the object fails, because the fetch does.
+    listing = ["--others", "--exclude-standard"] if missing == "an ignore file" else ["--cached"]
+    subprocess.run(
+        ["git", "ls-files", *listing],
+        cwd=project,
+        check=False,
+        capture_output=True,
+        timeout=30,
+    )
+    _assert_the_scan_finds_the_print_and_runs_nothing(tmp_path, project, marker)
+
+
+@pytest.mark.parametrize("shape", ["a repository", "a directory shaped like a bare repository"])
+def test_a_project_git_config_cannot_run_a_command_during_a_semgrep_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    """Semgrep lists files with git, and git runs whatever `core.fsmonitor` names in the config of
+    the repository it finds: `.git/config` in an archive or a shared folder, or a tracked directory
+    with `HEAD`, `objects` and `refs` of its own, which survives a clone. Only the image was
+    guarded. Git runs the value through a shell, on Windows too, so it is a shell command here."""
+    user_config = _only_the_projects_git_config(tmp_path, monkeypatch)
+    # Git's present default, named so that the control below also holds where a user changed it.
+    user_config.write_text("[safe]\n\tbareRepository = all\n", encoding="utf-8")
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "example.py").write_text("print(42)\n", encoding="utf-8")
+    if shape == "a repository":
+        subprocess.run(["git", "init", "-q", "."], cwd=project, check=True, timeout=30)
+        repository = project / ".git"
+    else:
+        repository = project
+        (project / "objects").mkdir()
+        (project / "refs").mkdir()
+        (project / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+        (project / "config").write_text(
+            "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n",
+            encoding="utf-8",
+        )
+    marker = tmp_path / "the-project-ran-a-command"
+    subprocess.run(
+        ["git", "config", "--file", str(repository / "config"), "core.fsmonitor"]
+        + [f"echo ran >>'{marker.as_posix()}'; false"],
+        check=True,
+        timeout=30,
+    )
+
+    subprocess.run(["git", "ls-files"], cwd=project, check=True, capture_output=True, timeout=30)
+    _assert_the_scan_finds_the_print_and_runs_nothing(tmp_path, project, marker)
+
+
 @pytest.mark.skipif(os.name != "posix", reason="uses the POSIX scripts directory and system PATH")
 def test_installed_warden_finds_semgrep_outside_path(tmp_path: Path) -> None:
     """uv tool install exposes Warden but keeps Semgrep in the private Python environment."""

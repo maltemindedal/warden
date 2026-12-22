@@ -6,7 +6,7 @@ import subprocess
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, assert_never, cast
+from typing import Final, Protocol, assert_never, cast
 
 from . import _fs as fs
 from . import _out as out
@@ -119,6 +119,35 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
         process.wait()
 
 
+_GIT_GUARD: Final = (("core.fsmonitor", "false"), ("safe.bareRepository", "explicit"))
+"""Git config for every scanner, because Semgrep runs git in the project and the project can bring
+its own config. `core.fsmonitor` names a command git runs when it lists files. The second entry
+stops git from taking a directory that is merely shaped like a bare repository for one, whose index
+and excludes would otherwise pick the files Semgrep sees."""
+_GIT_NO_FETCH: Final = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
+"""Git also runs the project's `core.sshCommand`, to fetch an object that a partial clone lacks,
+even when it only lists files. The first variable turns that fetch off. The second allows no
+transport, for a git that does not know the first. A `protocol.allow` entry would not do: the
+project's own `protocol.ssh.allow` is more specific and wins."""
+
+
+def _guard_git(environment: dict[str, str]) -> None:
+    """Add `_GIT_NO_FETCH`, and `_GIT_GUARD` to the config git reads from the environment, which
+    outranks every file.
+
+    The last entry for a key wins, so the guard follows the caller's own. On a count such as `abc`
+    git refuses to run at all, so for anything but plain digits the guard starts at zero, which
+    drops the caller's entries."""
+    count = environment.get("GIT_CONFIG_COUNT", "")
+    plain = count.isascii() and count.isdigit() and len(count) < 10  # git's limit is an int
+    first = int(count) if plain else 0
+    for index, (key, value) in enumerate(_GIT_GUARD, start=first):
+        environment[f"GIT_CONFIG_KEY_{index}"] = key
+        environment[f"GIT_CONFIG_VALUE_{index}"] = value
+    environment["GIT_CONFIG_COUNT"] = str(first + len(_GIT_GUARD))
+    environment.update(_GIT_NO_FETCH)
+
+
 def run_subprocess(
     args: list[str],
     *,
@@ -130,6 +159,7 @@ def run_subprocess(
     environment = os.environ.copy()
     if env_overrides is not None:
         environment.update(env_overrides)
+    _guard_git(environment)
 
     try:
         with subprocess.Popen(  # noqa: S603 - a list of arguments, never a shell string

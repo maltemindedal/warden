@@ -235,6 +235,15 @@ timeout, then returns a `CommandResult`. `cli.py` passes
 call. This lets the tests cover ZAP arguments and host-path resolution without
 Docker.
 
+Semgrep runs git in the project, and the project can bring its own `.git/config`.
+`run_subprocess` therefore adds git settings to every scanner's environment, in a
+native run as in the image. `core.fsmonitor=false` stops the command that setting
+names. `GIT_NO_LAZY_FETCH=1` and `GIT_ALLOW_PROTOCOL=none` stop git from fetching
+an object that a partial clone lacks, which would start the project's
+`core.sshCommand`. `safe.bareRepository=explicit` keeps git from taking a directory
+that is only shaped like a repository for one. The guard names what git is known to
+run for Semgrep, so it is no sandbox.
+
 Every scanner goes through that one function, ZAP included. `run_scanner` asks
 the record for its `Command`, which contains the argument vector, working
 directory, and process settings. It then passes the command to the runner.
