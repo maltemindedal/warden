@@ -140,12 +140,28 @@ def valid_trivy(report: object) -> bool:
     )
 
 
+def _embedded_code_unparsed(error: Mapping[str, object]) -> bool:
+    """Whether an `Internal matching error` only says that a rule could not parse code inside a
+    file, such as a PowerShell step of a workflow that it reads as Bash. The rule goes on with the
+    rest of the file. The message quotes the project's file name and code, so the reason is read
+    only at the place where Semgrep writes it."""
+    rule, path = get_string(error, "rule_id"), get_string(error, "path")
+    lead = f"Internal matching error when running {rule} on {path}:\n"
+    message = get_string(error, "message") or ""
+    if not message.startswith(lead):
+        return False
+    reason = message.removeprefix(lead).partition("\n\n")[2]
+    return reason.startswith(f"rule {rule}: metavariable-pattern failed when parsing ")
+
+
 def _semgrep_error_effect(error: Mapping[str, object]) -> SemgrepErrorEffect | None:
     """`type` is a name, or a pair of a name and its details. `None` is a type nobody classified."""
     kind = error.get("type")
     if isinstance(kind, list):
         pair = cast(list[object], kind)
         kind = pair[0] if len(pair) == 2 else None
+    if kind == "Internal matching error" and _embedded_code_unparsed(error):
+        return "unparsed"
     return SEMGREP_ERROR_EFFECTS.get(kind) if isinstance(kind, str) else None
 
 

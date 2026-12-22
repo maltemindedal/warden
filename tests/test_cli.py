@@ -1241,6 +1241,60 @@ def test_files_semgrep_cannot_parse_and_rules_it_cannot_run_stay_complete(tmp_pa
     assert data["coverage"]["complete"] is True
 
 
+def _internal_error(reason: str, *, path: str = ".github/workflows/ci.yml") -> str:
+    """A Semgrep report with one internal matching error, worded as Semgrep 1.189.0 words it."""
+    message = (
+        f"Internal matching error when running r on {path}:\n An error occurred while invoking the "
+        "Semgrep engine. Please help us fix this by creating an issue at "
+        f"https://github.com/semgrep/semgrep\n\n{reason}"
+    )
+    entry = {"level": "warn", "type": "Internal matching error", "rule_id": "r", "path": path}
+    return json.dumps({"results": [], "errors": [{**entry, "message": message}]})
+
+
+_POWERSHELL_AS_BASH = (
+    "rule r: metavariable-pattern failed when parsing $SHELL's content as Bash: "
+    "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n"
+)
+
+
+def test_a_workflow_step_semgrep_cannot_read_as_bash_stays_complete(tmp_path: Path) -> None:
+    """Two registry rules read every `run:` step as Bash. One PowerShell step made the self-scan
+    exit 3, yet the rule goes on and still reports the other steps: only that step is unchecked."""
+    runner = RecordingRunner(
+        report_texts={**USABLE_REPORTS, "semgrep.json": _internal_error(_POWERSHELL_AS_BASH)}
+    )
+
+    assert _strict(tmp_path, runner, "--report-version", "2") == 0
+    coverage = json.loads((tmp_path / "security_audit.json").read_text())["coverage"]
+    assert coverage["complete"] is True
+    counts = coverage["outcomes"]["Semgrep"]["counts"]
+    assert (counts["files_not_fully_parsed"], counts["unfinished_rules"]) == (1, 0)
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        _internal_error("Not_found"),
+        _internal_error("Not_found", path=f"a on b:\n\n\n{_POWERSHELL_AS_BASH}"),
+        _internal_error(f"Failure: {_POWERSHELL_AS_BASH}"),
+        _internal_error(_POWERSHELL_AS_BASH.replace("rule r:", "rule other:")),
+        json.dumps(
+            {"results": [], "errors": [{"level": "warn", "type": "Internal matching error"}]}
+        ),
+    ],
+    ids=["another reason", "file name", "quoted code", "another rule", "no message"],
+)
+def test_any_other_internal_semgrep_error_is_an_unfinished_rule(
+    tmp_path: Path, report: str
+) -> None:
+    """The project picks file names and code, and both are quoted in the message, so neither may
+    pass a crashed rule off as a step that could not be parsed."""
+    runner = RecordingRunner(report_texts={**USABLE_REPORTS, "semgrep.json": report})
+
+    assert _strict(tmp_path, runner) == 3
+
+
 @pytest.mark.parametrize(
     "kind",
     [

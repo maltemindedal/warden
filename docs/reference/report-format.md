@@ -138,6 +138,10 @@ with the default rules and with `--semgrep-rules`.
 | `Missing plugin`, `Incompatible rule`, `IncompatibleRule`, `DependencyResolutionError`, `SemgrepWarning` | A rule needs another edition or version of Semgrep, or the entry is a notice. | Accepted |
 | Any other type, or none | The rules or the run failed, or the type is new to Warden. | Incomplete |
 
+One kind of `Internal matching error` is accepted as a parse failure: a rule
+that reads code inside a file, such as the `run:` steps of a workflow as Bash,
+met a step in another language. It skips that step and checks the others.
+
 Semgrep stops a rule on a file after 5 seconds and skips the remaining rules
 on that file after three timeouts, without naming them. It drops every finding
 in a file that has more than 10,000 matches of the loaded rules. An accepted
