@@ -327,6 +327,9 @@ The current design has these limitations:
 - **No incremental or diff-aware scanning.** Every run scans the whole tree.
 - **No severity policy per tool.** You can disable a tool entirely, but you
   cannot say "fail on Trivy High but not Semgrep High".
-- **No suppression mechanism.** There is no allowlist or baseline file, so a
-  finding you have accepted will fail every subsequent build. Excluding the
-  containing directory is the only lever, and it is a blunt one.
+- **No suppression mechanism of its own.** Warden has no allowlist or baseline
+  file, so a finding you have accepted has to be suppressed in the scanner that
+  reports it. The scanners' own ignore files and inline comments work, and can
+  turn a failing scan green. The [CI guide](../guides/ci-github-actions.md#gating-pull-requests)
+  lists them and says what that means for a gate on someone else's change.
+  `exclude_dirs` is blunter: it drops everything under a directory.
