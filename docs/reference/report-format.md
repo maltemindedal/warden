@@ -100,13 +100,14 @@ The Action selects version 2. Aggregating saved reports cannot establish executi
 | `exit_code` | Numeric gate result for the written report. A blocking finding wins even when coverage is incomplete. |
 | `unread_config` | Boolean. A requested or present config could not be read. |
 | `refused_targets` | Scanner labels for rejected or missing required targets. |
-| `outcomes` | Object keyed by attempted scanner label. Each entry has `returncode` (integer or null for a missing status), `accepted` and `valid_report` (booleans). Timed-out attempts also carry `timed_out: true`. |
+| `disabled` | Labels of the scanners that the config turned off, ZAP included. They do not make coverage incomplete. A ZAP that is enabled but has no target is in neither `disabled` nor `outcomes`. |
+| `outcomes` | Object keyed by attempted scanner label. Each entry has `returncode` (integer or null for a missing status), `accepted` and `valid_report` (booleans). Timed-out attempts also carry `timed_out: true`. A readable Semgrep report adds [`counts`](#semgrep-counts). |
 
 On timeout, `returncode` is null, `accepted` and `valid_report` are false
 and the scanner is absent from `tools_run`. The live audit ignores late
 writes from that attempt. Older version 2 reports omit `timed_out` even
 for timeouts, so a missing field alone cannot determine the reason for
-a null status. The standalone aggregator has no process history.
+a null status. They also omit `disabled` and `counts`. The standalone aggregator has no process history.
 
 Trivy coverage requires the integer `SchemaVersion` equal to `2` and
 `ArtifactType` equal to `"filesystem"` or `"repository"`. Trivy can label
@@ -145,10 +146,34 @@ could not parse. With `--semgrep-rules`, Semgrep itself runs with `--strict`
 and exits with an unaccepted status for a file it could not fully parse, so
 that run is incomplete.
 
+#### Semgrep counts
+
+`coverage.outcomes.Semgrep.counts` holds what `semgrep.json` says about how
+much was checked. Only `unfinished_rules` affects `complete`.
+
+| Field | Meaning |
+| --- | --- |
+| `files_scanned` | Files under `paths.scanned`: those that at least one loaded rule applies to, even if a rule then failed on them. Warden's own reports in the project are left out. `null` when the report does not list them. |
+| `files_not_fully_parsed` | Files with an accepted parse diagnostic, whether part of the file or all of it was unreadable. |
+| `unfinished_rules` | Entries of an unfinished type. The real number can be higher, because Semgrep does not name every rule it skipped. |
+| `data_flow_timeouts` | Entries under `time.fixpoint_timeouts`, described below. `null` when the report has no such list. |
+
+Zero files is not a failure: an empty project gives the same count as a
+`.semgrepignore` that hides everything. A count above zero does not show that
+code was scanned. The default rules include some for every kind of file, so a
+`.gitignore` or a `.warden.yaml` counts. Warden prints a line when the count is
+zero in a scan that did not fail, when a file was not fully parsed and when a
+data-flow analysis was given up. Files Semgrep skipped are in no count, because it lists them
+and the reason only in a verbose run, and Warden runs it with `--quiet`. By default it
+skips files over 1 MB and those its ignore files or built-in patterns match,
+such as `tests/`. Rules skipped for another edition or version are not counted either.
+
 Semgrep also limits its data-flow analysis of each function. It lists the
 functions it gave up on under `time.fixpoint_timeouts` in `semgrep.json`, not
-in `errors`. They occur in ordinary code, depend on the speed of the machine
-and do not make coverage incomplete.
+in `errors`, so the `Fixpoint timeout` row above does not cover them. A rule that
+follows data can miss a finding there, a Critical or High one included. They
+occur in ordinary code, depend on the speed of the machine and do not make
+coverage incomplete.
 
 ### `findings`
 

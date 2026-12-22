@@ -135,12 +135,35 @@ def _parse_args(argv: list[str] | None = None) -> CliOptions:
     )
 
 
+def _number(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
 def _unfinished(label: str, counts: Mapping[str, ScanCounts]) -> str | None:
     """How to say that this scanner's rules did not all finish, or `None` if nothing says so."""
     count = counts[label]["unfinished_rules"] if label in counts else 0
-    if not count:
-        return None
-    return f"{label} left at least {count} {'rule' if count == 1 else 'rules'} unfinished"
+    return f"{label} left at least {_number(count, 'rule')} unfinished" if count else None
+
+
+def _print_unchecked(label: str, counts: ScanCounts, *, usable: bool) -> None:
+    """Gaps that do not make the run incomplete: a project may hold no code, or a broken file.
+
+    A scan that failed may have read no file for that reason, so then none is given."""
+    if usable and counts["files_scanned"] == 0:
+        out.say(
+            f"{label} scanned 0 files: it found none that its rules cover "
+            "and that are not excluded, ignored or too large."
+        )
+    if unparsed := counts["files_not_fully_parsed"]:
+        out.say(
+            f"{label} could not fully parse {_number(unparsed, 'file')}, "
+            f"so code in {'it' if unparsed == 1 else 'them'} went unchecked."
+        )
+    if (given_up := counts["data_flow_timeouts"] or 0) > 0:
+        out.say(
+            f"{label} gave up on the data flow of a function {_number(given_up, 'time')}, "
+            "so rules that follow data may have missed findings there."
+        )
 
 
 def _incomplete(
@@ -335,6 +358,11 @@ def run_audit(options: CliOptions, *, runner: tooling.CommandRunner) -> int:
         }
         for label in timed_out:
             outcomes[label]["timed_out"] = True
+        for label, counts in collected.counts.items():
+            if (outcome := outcomes.get(label)) is not None:
+                usable = outcome["accepted"] and outcome["valid_report"]
+                _print_unchecked(label, counts, usable=usable)
+                outcome["counts"] = counts
         for scanner in SCANNERS:
             if (unfinished := _unfinished(scanner.label, collected.counts)) is not None:
                 out.say(
@@ -358,6 +386,11 @@ def run_audit(options: CliOptions, *, runner: tooling.CommandRunner) -> int:
                 "exit_code": status,
                 "unread_config": resolved.unread_config is not None,
                 "refused_targets": list(skipped_for_url),
+                "disabled": [
+                    scanner.label
+                    for scanner in SCANNERS
+                    if scanner.key not in resolved.enabled_tools
+                ],
                 "outcomes": outcomes,
             }
         aggregate.write_report(output, collected.report)

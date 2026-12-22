@@ -139,6 +139,8 @@ still download data, and exclusions and inline suppressions still apply.
   many matches) counts as incomplete in the same way, with
   `STRICT: Semgrep left at least 1 rule unfinished, so the scan is incomplete; to accept an incomplete scan, pass --no-strict.`
   See [Semgrep diagnostics](report-format.md#semgrep-diagnostics).
+  A run in which Semgrep scanned no files, could not fully parse some, or gave up on the
+  data flow of a function says so and can still pass. The [counts](report-format.md#semgrep-counts) are in the version 2 report.
   The opt-out is a flag and not a config key on purpose: an older Warden, where strict
   was opt-in, rejects `--no-strict` with exit `2`, where it would ignore an unknown
   key.

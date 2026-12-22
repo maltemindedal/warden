@@ -420,6 +420,13 @@ def test_a_file_whose_findings_semgrep_drops_does_not_pass_the_gate(
     assert status == cli.EXIT_INCOMPLETE
     report = json.loads((project / "security_audit.json").read_text(encoding="utf-8"))
     assert report["coverage"]["complete"] is False
+    assert report["coverage"]["disabled"] == ["Trivy", "Gitleaks"]
+    assert report["coverage"]["outcomes"]["Semgrep"]["counts"] == {
+        "files_scanned": 1,
+        "files_not_fully_parsed": 0,
+        "unfinished_rules": 1,
+        "data_flow_timeouts": 0,
+    }
 
 
 @pytest.mark.skipif(os.name != "posix", reason="uses the POSIX scripts directory and system PATH")

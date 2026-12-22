@@ -9,6 +9,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pytest import CaptureFixture
@@ -16,6 +17,7 @@ from typing_extensions import override
 
 from fakes import RecordedCommand, RecordingRunner, symlink_or_skip
 from warden import aggregate, cli, config
+from warden._models import CommandResult
 from warden._parsers import SEMGREP_ERROR_EFFECTS
 from warden._scanners import SCANNERS
 
@@ -1094,6 +1096,12 @@ def test_a_failed_scanner_keeps_blocking_findings_and_incomplete_coverage(tmp_pa
         "returncode": 7,
         "accepted": False,
         "valid_report": False,
+        "counts": {
+            "files_scanned": None,
+            "files_not_fully_parsed": 0,
+            "unfinished_rules": 0,
+            "data_flow_timeouts": None,
+        },
     }
 
 
@@ -1267,6 +1275,192 @@ def test_a_semgrep_diagnostic_of_no_known_type_is_a_gap_and_not_a_traceback(
     output = capsys.readouterr().out
     assert "Warning: Semgrep reported errors or malformed records." in output
     assert "STRICT: Semgrep did not produce a usable report" in output
+
+
+def test_version_2_names_disabled_scanners_and_what_semgrep_counted(
+    tmp_path: Path, capsys: CaptureFixture[str]
+) -> None:
+    """`complete` was true with nothing in the report to show that a scanner was turned off or
+    that a file could not be parsed. Neither changes the verdict, and version 1 stays as it was."""
+    (tmp_path / ".warden.yaml").write_text("tools:\n  gitleaks: false\n  zap: false\n")
+    errors = [
+        {"level": "warn", "type": "Syntax error", "path": "a.json"},
+        {"level": "warn", "type": ["PartialParsing", []], "path": "b.js"},
+        {"level": "warn", "type": ["PartialParsing", []], "path": "b.js"},
+        {"level": "info", "type": "Missing plugin", "path": "rules.json"},
+    ]
+    report = {
+        "results": [],
+        "errors": errors,
+        "paths": {"scanned": ["a.json", "b.js", "c.py"]},
+        "time": {"fixpoint_timeouts": [{"error_type": "Fixpoint timeout"}] * 2},
+    }
+    runner = RecordingRunner(report_texts={**USABLE_REPORTS, "semgrep.json": json.dumps(report)})
+
+    assert _strict(tmp_path, runner, "--report-version", "2") == 0
+
+    output = capsys.readouterr().out
+    coverage = json.loads((tmp_path / "security_audit.json").read_text())["coverage"]
+    assert coverage["complete"] is True
+    assert coverage["disabled"] == ["Gitleaks", "ZAP"]
+    assert "counts" not in coverage["outcomes"]["Trivy"]
+    assert coverage["outcomes"]["Semgrep"]["counts"] == {
+        "files_scanned": 3,
+        "files_not_fully_parsed": 2,
+        "unfinished_rules": 0,
+        "data_flow_timeouts": 2,
+    }
+    assert "Semgrep could not fully parse 2 files, so code in them went unchecked.\n" in output
+    assert (
+        "Semgrep gave up on the data flow of a function 2 times, "
+        "so rules that follow data may have missed findings there.\n"
+    ) in output
+    assert "scanned 0 files" not in output
+
+    assert _strict(tmp_path, runner) == 0
+    assert (tmp_path / "security_audit.json").read_text() == (
+        '{\n  "summary": {\n    "total_issues": 0,\n    "tools_run": [\n      "Trivy",\n'
+        '      "Semgrep"\n    ]\n  },\n  "findings": []\n}'
+    )
+
+
+def test_a_scan_in_which_semgrep_read_no_file_says_so_and_still_passes(
+    tmp_path: Path, capsys: CaptureFixture[str]
+) -> None:
+    """An ignore file of `*` printed the same `Done.` and PASS as a scan of the code. A project
+    without code gives the same count, so it stays a line to read and not a failure."""
+    report = '{"results":[],"errors":[],"paths":{"scanned":[]}}'
+    runner = RecordingRunner(report_texts={**USABLE_REPORTS, "semgrep.json": report})
+
+    assert _strict(tmp_path, runner, "--report-version", "2") == 0
+
+    coverage = json.loads((tmp_path / "security_audit.json").read_text())["coverage"]
+    assert coverage["complete"] is True
+    assert coverage["disabled"] == []
+    assert coverage["outcomes"]["Semgrep"]["counts"]["files_scanned"] == 0
+    assert capsys.readouterr().out.count("Semgrep scanned 0 files: ") == 1
+
+
+def test_wardens_own_reports_do_not_count_as_files_semgrep_scanned(
+    tmp_path: Path, capsys: CaptureFixture[str]
+) -> None:
+    """Trivy's report is already in the project when Semgrep starts, and the registry has rules for
+    every file, so a project without code had a positive count and no line. The project's own
+    files in that directory still count."""
+    own = [*(f".security_reports{os.sep}{s.report_file}" for s in SCANNERS), "security_audit.json"]
+    for others in ([], [f".security_reports{os.sep}a.py", "sub/security_audit.json", "trivy.json"]):
+        report = {"results": [], "errors": [], "paths": {"scanned": [*own, *others]}}
+        runner = RecordingRunner(
+            report_texts={**USABLE_REPORTS, "semgrep.json": json.dumps(report)}
+        )
+
+        assert _strict(tmp_path, runner, "--report-version", "2") == 0
+
+        coverage = json.loads((tmp_path / "security_audit.json").read_text())["coverage"]
+        assert coverage["outcomes"]["Semgrep"]["counts"]["files_scanned"] == len(others)
+        assert ("Semgrep scanned 0 files" in capsys.readouterr().out) is (not others)
+
+
+@pytest.mark.parametrize(
+    ("returncode", "errors"), [(2, "[]"), (0, '[{"type":"Fatal error","level":"error"}]')]
+)
+def test_no_harmless_reason_is_given_for_zero_files_when_semgrep_failed(
+    tmp_path: Path, capsys: CaptureFixture[str], returncode: int, errors: str
+) -> None:
+    """The line said that Semgrep found no file to scan, right above the warning that it failed."""
+    report = f'{{"results":[],"errors":{errors},"paths":{{"scanned":[]}}}}'
+    runner = RecordingRunner(
+        returncodes={"semgrep.json": returncode},
+        report_texts={**USABLE_REPORTS, "semgrep.json": report},
+    )
+
+    assert _strict(tmp_path, runner, "--report-version", "2") == 3
+
+    coverage = json.loads((tmp_path / "security_audit.json").read_text())["coverage"]
+    assert coverage["outcomes"]["Semgrep"]["counts"]["files_scanned"] == 0
+    assert "scanned 0 files" not in capsys.readouterr().out
+
+
+def test_a_report_of_a_scanner_that_is_turned_off_adds_no_outcome(tmp_path: Path) -> None:
+    """Another scanner, or the project's own process, can write a file by that name during the run.
+    Its counts belong to no attempt, and adding them to one that is not there was a `KeyError`."""
+    (tmp_path / ".warden.yaml").write_text("tools:\n  semgrep: false\n")
+
+    def run(args: list[str], *, cwd: Path, **options: Any) -> CommandResult:
+        reports = tmp_path / ".security_reports"
+        (reports / "semgrep.json").write_text(USABLE_REPORTS["semgrep.json"])
+        return usable(args, cwd=cwd, **options)
+
+    usable = RecordingRunner(report_texts=USABLE_REPORTS)
+    argv = ["--project-root", str(tmp_path), "--report-version", "2"]
+
+    assert cli.main(argv, runner=run) == 0
+    coverage = json.loads((tmp_path / "security_audit.json").read_text())["coverage"]
+    assert list(coverage["outcomes"]) == ["Trivy", "Gitleaks"]
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        "",
+        ',"paths":null',
+        ',"paths":[]',
+        ',"paths":{}',
+        ',"paths":{"scanned":7}',
+        ',"paths":{"scanned":"abc"}',
+        ',"paths":{"scanned":{"a":1}}',
+        ',"paths":{"scanned":["a.py",[],{}]}',
+    ],
+)
+def test_a_file_count_semgrep_did_not_write_is_unknown_and_never_zero(
+    tmp_path: Path, capsys: CaptureFixture[str], paths: str
+) -> None:
+    """The count comes from a report a project can influence. A number made up from another shape
+    would be evidence of a scan, or of an empty one, that nothing supports."""
+    errors = '[{"type":"Syntax error","path":[]},{"type":"Syntax error"},{"type":"Timeout"},3]'
+    report = f'{{"results":[],"errors":{errors}{paths}}}'
+    runner = RecordingRunner(report_texts={**USABLE_REPORTS, "semgrep.json": report})
+
+    assert _strict(tmp_path, runner, "--report-version", "2") == 3
+
+    coverage = json.loads((tmp_path / "security_audit.json").read_text())["coverage"]
+    assert coverage["outcomes"]["Semgrep"]["counts"] == {
+        "files_scanned": None,
+        "files_not_fully_parsed": 2,
+        "unfinished_rules": 1,
+        "data_flow_timeouts": None,
+    }
+    assert "scanned 0 files" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("time", "count"),
+    [
+        ("null", None),
+        ("[]", None),
+        ("{}", None),
+        ('{"fixpoint_timeouts":3}', None),
+        ('{"fixpoint_timeouts":[{},7]}', None),
+        ('{"fixpoint_timeouts":[]}', 0),
+        ('{"fixpoint_timeouts":[{}]}', 1),
+    ],
+)
+def test_data_flow_that_semgrep_gave_up_on_is_reported_and_still_passes(
+    tmp_path: Path, capsys: CaptureFixture[str], time: str, count: int | None
+) -> None:
+    """Semgrep lists these outside `errors`, so a lost finding left a complete report and nothing
+    on the terminal. Ordinary code has them, so they are a line to read and not a failure."""
+    report = f'{{"results":[],"errors":[],"time":{time}}}'
+    runner = RecordingRunner(report_texts={**USABLE_REPORTS, "semgrep.json": report})
+
+    assert _strict(tmp_path, runner, "--report-version", "2") == 0
+
+    coverage = json.loads((tmp_path / "security_audit.json").read_text())["coverage"]
+    assert coverage["complete"] is True
+    assert coverage["outcomes"]["Semgrep"]["counts"]["data_flow_timeouts"] == count
+    assert ("gave up on the data flow of a function 1 time," in capsys.readouterr().out) is (
+        count == 1
+    )
 
 
 def test_a_semgrep_diagnostic_without_a_type_is_a_gap(tmp_path: Path) -> None:

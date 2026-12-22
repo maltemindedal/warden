@@ -36,9 +36,15 @@ class ReportSummaryDict(TypedDict):
 class ScanCounts(TypedDict):
     """What a scanner's own report says about how much it checked."""
 
+    files_scanned: int | None
+    """`None` when the report does not say, which is not the same as zero."""
+    files_not_fully_parsed: int
     unfinished_rules: int
     """How many times the report says a rule stopped early. It can be fewer than the rules that
     did: Semgrep skips a file's remaining rules after three timeouts and names none of them."""
+    data_flow_timeouts: int | None
+    """How many times Semgrep gave up following data through a function, or `None` when the report
+    does not say. Ordinary code has these, so they are counted and do not fail a scan."""
 
 
 class ScannerOutcome(TypedDict):
@@ -46,6 +52,7 @@ class ScannerOutcome(TypedDict):
     accepted: bool
     valid_report: bool
     timed_out: NotRequired[Literal[True]]
+    counts: NotRequired[ScanCounts]
 
 
 class Coverage(TypedDict):
@@ -54,6 +61,7 @@ class Coverage(TypedDict):
     exit_code: int
     unread_config: bool
     refused_targets: list[str]
+    disabled: list[str]
     outcomes: dict[str, ScannerOutcome]
 
 

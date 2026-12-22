@@ -149,10 +149,31 @@ def _semgrep_error_effect(error: Mapping[str, object]) -> SemgrepErrorEffect | N
     return SEMGREP_ERROR_EFFECTS.get(kind) if isinstance(kind, str) else None
 
 
-def count_semgrep(report: object) -> ScanCounts:
+def _distinct_paths(paths: list[object]) -> int:
+    """How many files these are. One that is not a path cannot be matched to another."""
+    return len({path if isinstance(path, str) else at for at, path in enumerate(paths)})
+
+
+def count_semgrep(report: object, wardens_own: Container[object]) -> ScanCounts:
+    """What Semgrep wrote down. With `--quiet` it does not list the files it skipped. Those in
+    `wardens_own` are Warden's reports, which say nothing about the project."""
     root = as_mapping(report) or {}
-    effects = [_semgrep_error_effect(error) for error in iter_mappings(root.get("errors"))]
-    return ScanCounts(unfinished_rules=effects.count("unfinished"))
+    errors = [(_semgrep_error_effect(error), error) for error in iter_mappings(root.get("errors"))]
+    listed = (as_mapping(root.get("paths")) or {}).get("scanned")
+    scanned = cast(list[object], listed) if isinstance(listed, list) else None
+    if scanned is not None and not all(isinstance(path, str) for path in scanned):
+        scanned = None
+    if scanned is not None:
+        scanned = [path for path in scanned if path not in wardens_own]
+    given_up = (as_mapping(root.get("time")) or {}).get("fixpoint_timeouts")
+    return ScanCounts(
+        files_scanned=None if scanned is None else _distinct_paths(scanned),
+        files_not_fully_parsed=_distinct_paths(
+            [error.get("path") for effect, error in errors if effect == "unparsed"]
+        ),
+        unfinished_rules=sum(effect == "unfinished" for effect, _ in errors),
+        data_flow_timeouts=len(list(iter_mappings(given_up))) if _records(given_up) else None,
+    )
 
 
 def valid_semgrep(report: object, *, accepted: Container[object] = ("unparsed", "notice")) -> bool:
