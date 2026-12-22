@@ -74,9 +74,24 @@ Common causes:
   `"filesystem"` or `"repository"`.
   An empty directory can produce a valid report without `Results`.
 
+- **`Semgrep left at least N rules unfinished ...`** Semgrep gives each rule
+  5 seconds per file and drops all findings in a file that has more than 10,000
+  matches. The `errors` list in `.security_reports/semgrep.json` names the rule
+  and the file. These are usually large generated or minified files, and data
+  tables of a few thousand rows. Split the file, list its directory under
+  `exclude_dirs`, or add the file to `.semgrepignore`. Excluded files are not
+  checked at all.
+  The 5 seconds are elapsed time, so the same commit can pass on a fast machine
+  and exit `3` on a slow or busy one. If the `STRICT:` line also says that Semgrep
+  did not produce a usable report, splitting the file is not enough: with
+  `--semgrep-rules`, for example, a file it could not parse fails the run too.
+
 - **`... was not found on PATH.`** The binary is missing. Re-run the installer,
   or use the [Docker image](running-with-docker.md), which bundles all three
-  static scanners.
+  static scanners. If the warning goes on with `Ignored '<path>'`, the only copy is
+  inside the scanned project or reached through an empty or relative `PATH` entry
+  such as `.`. Warden never starts that one, because the project could have supplied it.
+  Install the tool outside the project and put its absolute directory on `PATH`.
 - **`... timed out after N seconds and was stopped.`** You passed `--timeout` and
   that scanner was still running when it expired. Raise the limit, or exclude the
   directories that make it slow (see below).
@@ -99,7 +114,7 @@ check `coverage.outcomes` with `--report-version 2`. For older reports
 `tools_run` only tells you which files passed the outer JSON shape check:
 
 ```bash
-python -c "import json;print(json.load(open('security_audit.json'))['summary']['tools_run'])"
+python -I -c "import json;print(json.load(open('security_audit.json'))['summary']['tools_run'])"
 ```
 
 ## ZAP is skipped even though I passed `--url`
@@ -157,14 +172,15 @@ The unprivileged container user is not in the socket's group. Add it:
 --group-add "$(stat -c '%g' /var/run/docker.sock)"
 ```
 
-## `Warning: could not add .security_reports/ to .gitignore`
+## `Warning: could not add .security_reports/ and security_audit.json to .gitignore`
 
-Warden keeps the raw reports out of version control by appending
-`.security_reports/` to the project's `.gitignore`. When it cannot (the file is
-read-only, or not text, such as a UTF-16 file) it prints this warning, gives the
-reason, and carries on with the scan. Nothing is ignored in that case, so add
-`.security_reports/` to your ignore rules yourself: Gitleaks redacts the secrets
-it finds, but the reports still name every finding and where it is.
+Warden keeps its reports out of version control by appending
+`.security_reports/` and `security_audit.json` to the project's `.gitignore`.
+When it cannot (the file is read-only, or not text, such as a UTF-16 file) it
+prints this warning, gives the reason, and carries on with the scan. The entries
+it names were not added, so add them to your ignore rules yourself: Gitleaks
+redacts the secrets it finds, but the reports still name every finding and where
+it is.
 
 ## Changes to `.warden.yaml` have no effect
 

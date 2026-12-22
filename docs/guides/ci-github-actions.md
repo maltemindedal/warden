@@ -24,22 +24,27 @@ version 2 report's `coverage` object for execution evidence.
 
 ## The workflow in this repository
 
-`.github/workflows/ci.yml` runs on pushes to `main`, on pull requests, and on
-manual dispatch. It has three jobs, with `native` running on two platforms.
+`.github/workflows/ci.yml` runs on pushes to `main`, on pull requests, on manual
+dispatch, and once a week on `main`. It has three jobs, with `native` running on
+two platforms. The weekly run is `scan` alone: a new advisory can match the
+locked dependencies when nothing in the repository has changed.
 
 - `quality` runs formatting, linting, type checking and tests, then checks
   all three installed commands against offline fixtures. See
   [Contributing](../../CONTRIBUTING.md).
 - `native` tests Apple Silicon macOS and x64 Windows with Python 3.11.
+  Both runners check that a project's git config runs no command during a scan
+  and that no program is started and no Python loaded from the project.
   Both runners must complete clean and blocking Semgrep scans with a local
   rule. macOS also checks the shell launcher and offline fixtures. Windows
-  checks the command and PowerShell wrappers, the other entry points' help
+  checks the command and PowerShell wrappers, that the PowerShell wrapper
+  without uv runs none of the project's Python, the other entry points' help
   output, and uv bootstrap verification with synthetic ZIPs. These checks
   use a locked project environment. They do not run a full native install,
   modify user profiles, or verify every scanner on both systems.
 - `scan` runs Warden on this repository via the local action after `quality`
-  passes. It uses an empty external config so the checkout cannot change
-  Warden's tool selection, sets a 45-minute job timeout and checks the
+  passes, or by itself in the weekly run. It uses an empty external config so
+  the checkout cannot change Warden's tool selection, sets a 45-minute job timeout and checks the
   scanner flags against binaries copied from the exact image ID it ran.
   Synthetic scans check Gitleaks redaction and exclusions, and verify
   that Semgrep applies a local rule with metrics off. The installed CLI
@@ -49,8 +54,8 @@ manual dispatch. It has three jobs, with `native` running on two platforms.
   This self-test alone cannot enforce an independently trusted policy.
 
 To run a DAST scan, trigger the workflow manually from the Actions tab and
-supply the `url` input. On pushes and pull requests that input is empty, so ZAP
-is skipped.
+supply the `url` input. On pushes, pull requests and weekly runs that input is
+empty, so ZAP is skipped.
 
 All jobs declare `permissions: contents: read`, restricting the `GITHUB_TOKEN`
 to the minimum the scan needs.
@@ -67,11 +72,11 @@ This repository ships a composite action at `action.yml`. Add a step:
 ```
 
 > **This repository has no tags or releases.** Pinning to `@v1` will fail
-> because that ref does not exist. Until a release is published, reference
-> `@main` or a specific commit SHA. A SHA is safer because a branch ref can
-> change, and this action executes a Docker build.
+> because that ref does not exist. Reference `@main` or a specific commit SHA.
+> A SHA is safer because a branch ref can change, and this action executes a
+> Docker build.
 
-To enable DAST, add a `url`:
+To enable DAST, which is experimental, add a `url`:
 
 ```yaml
 - name: Warden scan

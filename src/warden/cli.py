@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal, cast
@@ -8,7 +9,7 @@ from . import _fs as fs
 from . import _out as out
 from . import aggregate, config, tooling
 from ._json import ReportInputError
-from ._models import DEFAULT_REPORT_BYTES, CliOptions, ResolvedConfig, ScannerOutcome
+from ._models import DEFAULT_REPORT_BYTES, CliOptions, ResolvedConfig, ScanCounts, ScannerOutcome
 from ._scanners import (
     SCANNERS,
     SEMGREP,
@@ -134,8 +135,40 @@ def _parse_args(argv: list[str] | None = None) -> CliOptions:
     )
 
 
+def _number(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def _unfinished(label: str, counts: Mapping[str, ScanCounts]) -> str | None:
+    """How to say that this scanner's rules did not all finish, or `None` if nothing says so."""
+    count = counts[label]["unfinished_rules"] if label in counts else 0
+    return f"{label} left at least {_number(count, 'rule')} unfinished" if count else None
+
+
+def _print_unchecked(label: str, counts: ScanCounts, *, usable: bool) -> None:
+    """Gaps that do not make the run incomplete: a project may hold no code, or a broken file.
+
+    A scan that failed may have read no file for that reason, so then none is given."""
+    if usable and counts["files_scanned"] == 0:
+        out.say(
+            f"{label} scanned 0 files: it found none that its rules cover "
+            "and that are not excluded, ignored or too large."
+        )
+    if unparsed := counts["files_not_fully_parsed"]:
+        out.say(
+            f"{label} could not fully parse {_number(unparsed, 'file')}, "
+            f"so code in {'it' if unparsed == 1 else 'them'} went unchecked."
+        )
+    if (given_up := counts["data_flow_timeouts"] or 0) > 0:
+        out.say(
+            f"{label} gave up on the data flow of a function {_number(given_up, 'time')}, "
+            "so rules that follow data may have missed findings there."
+        )
+
+
 def _incomplete(
     outcomes: dict[str, ScannerOutcome],
+    collected: aggregate.Collection,
     skipped_for_url: tuple[str, ...],
     unread_config: str | None,
 ) -> str | None:
@@ -145,15 +178,22 @@ def _incomplete(
             f"{unread_config} was not read, so what it asks for (a DAST target_url, say) "
             f"was not scanned and the scan is incomplete; {_OPT_OUT}"
         )
-    missing = [
-        label
-        for label, item in outcomes.items()
-        if not item["accepted"] or not item["valid_report"]
-    ]
+    missing: list[str] = []
+    gaps: list[str] = []
+    for label, item in outcomes.items():
+        unfinished = _unfinished(label, collected.counts)
+        if unfinished is not None:
+            gaps.append(unfinished)
+            usable = item["returncode"] in collected.unfinished_statuses[label]
+        else:
+            usable = item["accepted"] and item["valid_report"]
+        if not usable:
+            missing.append(label)
     missing.extend(skipped_for_url)
     if missing:
-        names = ", ".join(missing)
-        return f"{names} did not produce a usable report, so the scan is incomplete; {_OPT_OUT}"
+        gaps.insert(0, f"{', '.join(missing)} did not produce a usable report")
+    if gaps:
+        return f"{' and '.join(gaps)}, so the scan is incomplete; {_OPT_OUT}"
     if not outcomes:
         return f"no scanner ran, so the scan is incomplete; {_OPT_OUT}"
     return None
@@ -318,10 +358,24 @@ def run_audit(options: CliOptions, *, runner: tooling.CommandRunner) -> int:
         }
         for label in timed_out:
             outcomes[label]["timed_out"] = True
-        for label in collected.report["summary"]["tools_run"]:
-            if label not in collected.valid_reports:
-                out.say(f"Warning: {label} reported errors or malformed records.")
-        gap = _incomplete(outcomes, skipped_for_url, resolved.unread_config)
+        for label, counts in collected.counts.items():
+            if (outcome := outcomes.get(label)) is not None:
+                usable = outcome["accepted"] and outcome["valid_report"]
+                _print_unchecked(label, counts, usable=usable)
+                outcome["counts"] = counts
+        for scanner in SCANNERS:
+            if (unfinished := _unfinished(scanner.label, collected.counts)) is not None:
+                out.say(
+                    f"Warning: {unfinished}, so it may have missed findings. "
+                    f"Split or exclude the files that {scanner.report_file} lists under `errors`."
+                )
+            if (
+                scanner.label in collected.report["summary"]["tools_run"]
+                and scanner.label not in collected.valid_reports
+                and not collected.unfinished_statuses[scanner.label]
+            ):
+                out.say(f"Warning: {scanner.label} reported errors or malformed records.")
+        gap = _incomplete(outcomes, collected, skipped_for_url, resolved.unread_config)
         incomplete = gap if options.strict else None
         status = 1 if verdict.failed else EXIT_INCOMPLETE if incomplete is not None else 0
         if options.report_version == 2:
@@ -332,6 +386,11 @@ def run_audit(options: CliOptions, *, runner: tooling.CommandRunner) -> int:
                 "exit_code": status,
                 "unread_config": resolved.unread_config is not None,
                 "refused_targets": list(skipped_for_url),
+                "disabled": [
+                    scanner.label
+                    for scanner in SCANNERS
+                    if scanner.key not in resolved.enabled_tools
+                ],
                 "outcomes": outcomes,
             }
         aggregate.write_report(output, collected.report)

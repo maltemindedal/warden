@@ -100,14 +100,17 @@ uv add --dev <package>
 Two dependency overrides in `[tool.uv]` affect resolution:
 
 - `mcp>=1.28.1,<2` replaces Semgrep's own `mcp`
-  requirement. Warden does not import `mcp`. Semgrep 1.146.0 through 1.172.0
-  require `mcp==1.23.3`. Semgrep 1.173.0 through 1.189.0 require `mcp==1.29.0`.
-  `uv.lock` locks Semgrep at 1.189.0 and `mcp` at 1.30.0. The sdist for that
-  Semgrep release requires `mcp==1.29.0`. The override's range includes 1.30.0.
+  requirement. Warden does not import `mcp`. Semgrep requires one exact
+  `mcp` release: 1.146.0 through 1.172.0 require `mcp==1.23.3`, and 1.173.0 moved
+  to `mcp==1.29.0`. The override lets `uv.lock` hold a newer `mcp` than that.
   The upper bound is `<2`. mcp 2.x renamed the modules Semgrep imports, so
   `semgrep` fails at startup on a 2.x resolve.
-  To put `mcp` back on Semgrep's requirement, run
-  `uv lock --upgrade-package mcp==1.29.0`.
+  To put `mcp` back on the locked Semgrep's requirement, look it up and relock:
+
+  ```bash
+  uv run python -I -c "from importlib.metadata import requires; print(*requires('semgrep'), sep='\n')" | grep '^mcp'
+  uv lock --upgrade-package mcp==<version>
+  ```
 
 - `wcmatch>=11.2,<12` addresses [GHSA-53pm-wgxf-c6qf](https://github.com/advisories/GHSA-53pm-wgxf-c6qf).
   Semgrep declares `wcmatch~=8.3`, so dependency checkers may flag this
@@ -150,8 +153,8 @@ together (a test fails if the two disagree).
 
 ## CI
 
-`.github/workflows/ci.yml` runs on pushes to `main`, on pull requests, and on
-manual dispatch:
+`.github/workflows/ci.yml` runs on pushes to `main`, on pull requests, on manual
+dispatch, and weekly on `main`, where only `scan` runs:
 
 - `quality` runs the five checks above on Ubuntu with Python 3.11, installing
   with `uv sync --locked` and `UV_LOCKED=1`, so it fails on a stale `uv.lock`.
@@ -160,8 +163,9 @@ manual dispatch:
   rule. A skipped scan fails the job. See the [CI guide](docs/guides/ci-github-actions.md#the-workflow-in-this-repository)
   for the platform-specific checks and limits.
 - `scan` runs Warden against this repository through the action after
-  `quality` passes. The action's `strict` input defaults to `true`, so a scanner
-  that leaves no usable report fails it (exit 3).
+  `quality` passes, and in the weekly run without it. The action's `strict`
+  input defaults to `true`, so a scanner that leaves no usable report fails it
+  (exit 3).
   It then runs `tests/test_scanner_flags.py` against the Trivy and Gitleaks
   binaries copied out of the image it built. Any skip fails the job, including
   a skipped Gitleaks integration test.

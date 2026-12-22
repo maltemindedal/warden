@@ -13,6 +13,7 @@ from ._models import (
     AggregateReportDict,
     Finding,
     FindingDict,
+    ScanCounts,
 )
 from ._parsers import severity_rank
 from ._scanners import SCANNERS
@@ -47,6 +48,8 @@ class Collection:
     findings: list[Finding]
     report: AggregateReportDict
     valid_reports: frozenset[str]
+    counts: dict[str, ScanCounts]
+    unfinished_statuses: dict[str, frozenset[int]]
 
 
 def collect(
@@ -58,6 +61,8 @@ def collect(
     """Parse and validate one report at a time, retaining findings even on incomplete scans."""
     tools_run: list[str] = []
     valid: set[str] = set()
+    counts: dict[str, ScanCounts] = {}
+    unfinished_statuses: dict[str, frozenset[int]] = {}
     findings: list[Finding] = []
     for scanner in SCANNERS:
         # A worker may write again after cleanup. A timed-out attempt has no finished report.
@@ -76,6 +81,9 @@ def collect(
             )
         if scanner.valid_report(loaded.data):
             valid.add(scanner.label)
+        if (counted := scanner.counts(loaded.data)) is not None:
+            counts[scanner.label] = counted
+        unfinished_statuses[scanner.label] = scanner.unfinished_statuses(loaded.data)
         findings.extend(scanner.parse(loaded.data))
         del loaded  # release the raw document before decoding the next one
     findings.sort(key=lambda finding: severity_rank(finding.severity))
@@ -86,7 +94,7 @@ def collect(
         },
         "findings": [finding_to_dict(finding) for finding in findings],
     }
-    return Collection(findings, report, frozenset(valid))
+    return Collection(findings, report, frozenset(valid), counts, unfinished_statuses)
 
 
 def build_report(

@@ -26,11 +26,11 @@ import enum
 import errno
 import io
 import os
-import shutil
+import re
 import stat
 import sysconfig
 import tempfile
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -302,13 +302,131 @@ def _append(path: Path, data: bytes) -> Appended | NotRegular | Unwritable:
     return Appended()
 
 
-def dependency_command(name: str) -> str:
+def _own_scripts() -> Path:
+    """Where the environment Warden runs in keeps its console scripts."""
+    return Path(sysconfig.get_path("scripts"))
+
+
+def _lies_in(path: Path, top: Path) -> bool:
+    """Whether `path` is `top` or below it, as it is written or where its links lead.
+
+    Directories are compared by identity, so another letter case or a short name is the same
+    directory. Raises `ProjectIOError` when a lookup fails."""
+    wanted = _looked_up(top, follow=True)
+    for folder in dict.fromkeys(
+        folder for where in (path, resolved(path)) for folder in (where, *where.parents)
+    ):
+        status = _looked_up(folder, follow=True)
+        if folder == top or (status and wanted and os.path.samestat(status, wanted)):
+            return True
+    return False
+
+
+def _supplied_by(path: Path, project_root: Path) -> bool:
+    """Whether the project decides what is at `path`, or that cannot be told. Warden's own scripts
+    are exempt: in a project whose environment holds Warden, that code is already running."""
+    try:
+        return _lies_in(path, project_root) and not _lies_in(path, _own_scripts())
+    except ProjectIOError:
+        return True
+
+
+def _is_file(path: Path) -> bool:
+    try:
+        status = _looked_up(path, follow=True)
+    except ProjectIOError:
+        return False
+    return status is not None and stat.S_ISREG(status.st_mode)
+
+
+@dataclass(frozen=True, slots=True)
+class Program:
+    """The file a bare program name stands for."""
+
+    path: Path
+
+
+@dataclass(frozen=True, slots=True)
+class NoProgram:
+    """No entry Warden searches has the program."""
+
+    ignored: Path | None
+    """One by that name which Warden will not start, if there is one."""
+
+
+@dataclass(frozen=True, slots=True)
+class SearchPath:
+    """The caller's PATH, split into the directories Warden starts programs from and the rest.
+
+    The operating system would do this lookup from the scanned project, where an empty or relative
+    entry, and on Windows any PATH at all, finds what the project put there. Build it with
+    `search_path`. Nothing here raises."""
+
+    folders: tuple[Path, ...]
+    refused: tuple[Path, ...]
+    _project_root: Path
+
+    def find(self, name: str) -> Program | NoProgram:
+        """The first runnable `name`. When there is only one that is not, it is returned all the
+        same, so that starting it gives the reason. On Windows only `.exe` counts, as when Windows
+        does the search: a `.bat` would run through `cmd.exe`, which parses arguments again."""
+        file = f"{name}.exe" if os.name == "nt" else name
+        ignored = next((folder / file for folder in self.refused if _is_file(folder / file)), None)
+        blocked = None
+        for candidate in (folder / file for folder in self.folders):
+            if not _is_file(candidate):
+                continue
+            if _supplied_by(candidate, self._project_root):
+                ignored = ignored or candidate
+            elif os.access(candidate, os.X_OK):
+                return Program(candidate)
+            else:
+                blocked = blocked or candidate
+        return NoProgram(ignored) if blocked is None else Program(blocked)
+
+    def for_children(self) -> str:
+        """The PATH to hand to a program, for what it starts itself. It is never empty, because
+        POSIX reads an empty PATH as the working directory."""
+        return os.pathsep.join(map(str, self.folders)) or os.devnull
+
+
+def _is_outside(folder: Path, project_root: Path) -> bool:
+    """Whether an entry of a search path names the same directory from everywhere, and one that the
+    project does not supply."""
+    # `C:tools` and `\\tools` depend on the current drive and directory.
+    absolute = bool(folder.root and (folder.drive or os.name != "nt"))
+    return absolute and not _supplied_by(folder, project_root)
+
+
+def outside_entries(value: str, *, separators: str, project_root: Path) -> str:
+    """The value of a variable such as PYTHONPATH with only the entries `search_path` would keep.
+    It is empty when none is left."""
+    entries = re.split(f"[{separators}]", value)
+    return os.pathsep.join(entry for entry in entries if _is_outside(Path(entry), project_root))
+
+
+def search_path(environment: Mapping[str, str], *, project_root: Path) -> SearchPath:
+    """Sort the entries of `environment`'s PATH. One that is empty, relative, inside the project
+    or not possible to look up is refused."""
+    folders: list[Path] = []
+    refused: list[Path] = []
+    for entry in os.get_exec_path(environment):
+        folder = Path(entry.strip('"') if os.name == "nt" else entry)
+        if _is_outside(folder, project_root):
+            folders.append(folder)
+        else:
+            refused.append(project_root / folder)
+    return SearchPath(tuple(folders), tuple(refused), project_root)
+
+
+def dependency_command(name: str, *, project_root: Path) -> str:
     """uv tool install puts dependency scripts beside Warden without exporting them."""
-    if shutil.which(name) is not None:
-        return name
-    scripts = Path(sysconfig.get_path("scripts"))
-    candidate = scripts / (f"{name}.exe" if os.name == "nt" else name)
-    return str(candidate) if candidate.is_file() else name
+    match search_path(os.environ, project_root=project_root).find(name):
+        case Program(path) if os.access(path, os.X_OK):
+            return name
+        case _:
+            candidate = _own_scripts() / (f"{name}.exe" if os.name == "nt" else name)
+            return str(candidate) if candidate.is_file() else name
 
 
 def resolved(path: str | Path) -> Path:

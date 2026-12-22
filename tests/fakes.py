@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +18,7 @@ class RecordedCommand:
     cwd: Path
     env_overrides: dict[str, str] | None
     timeout: float | None = None
+    project_root: Path | None = None
 
     @property
     def report_path(self) -> Path | None:
@@ -48,12 +50,14 @@ class RecordingRunner:
         cwd: Path,
         env_overrides: dict[str, str] | None = None,
         timeout: float | None = None,
+        project_root: Path | None = None,
     ) -> CommandResult:
         command = RecordedCommand(
             args=list(args),
             cwd=cwd,
             env_overrides=env_overrides,
             timeout=timeout,
+            project_root=project_root,
         )
         self.commands.append(command)
         text = self.report_texts.get(self._report_name(command), self.report_text)
@@ -82,6 +86,19 @@ def symlink_or_skip(link: Path, target: Path) -> None:
         link.symlink_to(target)
     except (OSError, NotImplementedError):
         pytest.skip("this platform cannot create symlinks")
+
+
+def plant_program(folder: Path, name: str) -> None:
+    """A program that starts and exits 0, for a bare `name` to find in `folder`."""
+    folder.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        hostname = Path(os.environ["SYSTEMROOT"]) / "System32" / "hostname.exe"
+        (folder / f"{name}.exe").write_bytes(hostname.read_bytes())
+        return
+    script = folder / name
+    script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    script.chmod(0o755)
+    skip_unless_executable(script)
 
 
 def skip_unless_executable(script: Path) -> None:

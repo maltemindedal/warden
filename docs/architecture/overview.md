@@ -108,8 +108,9 @@ Those parts moved to separate modules when they began changing independently.
    that is not a regular file (a named pipe, say) or is a symbolic link.
 2. **Prepare the report directory.** By default Warden creates
    `.security_reports/` under the project and removes previous scanner reports.
-   It adds the directory to an existing regular `.gitignore` up to 1 MiB,
-   best effort. Never share this output location between concurrent runs.
+   It adds the directory and `security_audit.json` to an existing regular
+   `.gitignore` up to 1 MiB, best effort. Never share this output location
+   between concurrent runs.
    With `--output-dir`, Warden reserves a new private directory outside the
    project and skips the ignore-file edit. The Action uses this mode with a
    read-only checkout. The aggregate is published by atomic replacement.
@@ -229,16 +230,32 @@ record carries a `summary_order`, and sorting that field produces
 ### Commands reach the operating system through a runner
 
 `run_scanner` does not call `subprocess` directly. It takes a `CommandRunner`,
-which receives the arguments, working directory, environment overrides and
-timeout, then returns a `CommandResult`. `cli.py` passes
+which receives the arguments, working directory, environment overrides,
+timeout and project root, then returns a `CommandResult`. `cli.py` passes
 `tooling.run_subprocess` in production. Tests pass a fake that records each
 call. This lets the tests cover ZAP arguments and host-path resolution without
 Docker.
+
+Semgrep runs git in the project, and the project can bring its own `.git/config`.
+`run_subprocess` therefore adds git settings to every scanner's environment, in a
+native run as in the image. `core.fsmonitor=false` stops the command that setting
+names. `GIT_NO_LAZY_FETCH=1` and `GIT_ALLOW_PROTOCOL=none` stop git from fetching
+an object that a partial clone lacks, which would start the project's
+`core.sshCommand`. `safe.bareRepository=explicit` keeps git from taking a directory
+that is only shaped like a repository for one. The guard names what git is known to
+run for Semgrep, so it is no sandbox.
 
 Every scanner goes through that one function, ZAP included. `run_scanner` asks
 the record for its `Command`, which contains the argument vector, working
 directory, and process settings. It then passes the command to the runner.
 Dispatch needs no per-tool branch or separate runner table.
+
+`run_subprocess` finds the program itself. It passes over the `PATH` entries that
+are empty, relative or inside the project, except the directory that holds Warden's
+own scripts, and starts what it finds by its absolute path. The scanner gets the
+same shortened `PATH` for the programs it starts itself. `PYTHONPATH` and
+`LD_LIBRARY_PATH` lose the same entries, because a scanner would load the project's
+files as code through them.
 
 ### ZAP runs as a sibling container
 
@@ -273,8 +290,12 @@ project's own `.git/config`.
 
 `bin/` holds shell, PowerShell, and batch wrappers that locate the project root
 and delegate to the installed CLI, preferring `uv run` and falling back to
-`python -m warden`. They exist so the tool is runnable from a plain checkout
-without installation. They add no behaviour of their own.
+`python -P -m warden`. They exist so the tool is runnable from a plain checkout
+without installation. They add no scan behaviour of their own. They only keep the
+scanned project's programs and Python files from running: `-P` leaves the current
+directory off the import path, and the shell and PowerShell wrappers use and pass
+on only the absolute entries of `PATH` and `PYTHONPATH`. The shell wrappers start
+with `/bin/bash`, so that bash is not looked up on `PATH` either.
 
 ## Trust boundaries in CI
 
@@ -306,6 +327,9 @@ The current design has these limitations:
 - **No incremental or diff-aware scanning.** Every run scans the whole tree.
 - **No severity policy per tool.** You can disable a tool entirely, but you
   cannot say "fail on Trivy High but not Semgrep High".
-- **No suppression mechanism.** There is no allowlist or baseline file, so a
-  finding you have accepted will fail every subsequent build. Excluding the
-  containing directory is the only lever, and it is a blunt one.
+- **No suppression mechanism of its own.** Warden has no allowlist or baseline
+  file, so a finding you have accepted has to be suppressed in the scanner that
+  reports it. The scanners' own ignore files and inline comments work, and can
+  turn a failing scan green. The [CI guide](../guides/ci-github-actions.md#gating-pull-requests)
+  lists them and says what that means for a gate on someone else's change.
+  `exclude_dirs` is blunter: it drops everything under a directory.

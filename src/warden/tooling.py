@@ -6,7 +6,7 @@ import subprocess
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, assert_never, cast
+from typing import Final, Protocol, assert_never, cast
 
 from . import _fs as fs
 from . import _out as out
@@ -25,6 +25,7 @@ class CommandRunner(Protocol):
         cwd: Path,
         env_overrides: dict[str, str] | None = None,
         timeout: float | None = None,
+        project_root: Path | None = None,
     ) -> CommandResult: ...
 
 
@@ -52,23 +53,30 @@ def _clear_stale_reports(report_dir: Path) -> None:
             fs.owned_file(report_dir / filename).remove()
 
 
-def _ignore_report_dir(root: Path) -> None:
+_IGNORED = (".security_reports/", "security_audit.json")
+"""What an audit leaves in the project: both name every finding and where it is."""
+
+
+def _ignore_outputs(root: Path) -> None:
     """Best effort: this only keeps the reports out of version control, so a `.gitignore` that
-    cannot be read or written must not stop the audit."""
-    problem = "Warning: could not add .security_reports/ to .gitignore"
-    match fs.append_line(root / ".gitignore", ".security_reports/"):
-        case fs.Appended() | fs.AlreadyThere() | fs.Absent() | fs.NotRegular():
-            # No `.gitignore` is created, and a symlinked or special one is left alone:
-            # appending would write through the link.
-            pass
-        case fs.Unlocatable(reason) | fs.Unreadable(reason) | fs.Unwritable(reason):
-            out.say(f"{problem}: {reason}")
-        case _ as unreachable:
-            assert_never(unreachable)
+    cannot be read or written must not stop the audit. The first failure ends it: the next line
+    would fail for the same reason, and one warning names both."""
+    for index, entry in enumerate(_IGNORED):
+        match fs.append_line(root / ".gitignore", entry):
+            case fs.Appended() | fs.AlreadyThere() | fs.Absent() | fs.NotRegular():
+                # No `.gitignore` is created, and a symlinked or special one is left alone:
+                # appending would write through the link.
+                pass
+            case fs.Unlocatable(reason) | fs.Unreadable(reason) | fs.Unwritable(reason):
+                missing = " and ".join(_IGNORED[index:])
+                out.say(f"Warning: could not add {missing} to .gitignore: {reason}")
+                return
+            case _ as unreachable:
+                assert_never(unreachable)
 
 
 def prepare_report_dir(project_root: str | Path) -> Path:
-    """Create `.security_reports/`, gitignore it, and drop any previous run's reports.
+    """Create `.security_reports/`, gitignore Warden's outputs, and drop any previous run's reports.
 
     A project can ship that name as a symlink, and the reports are deleted and written through
     it, so `fs.owned_dir` replaces the link with a real directory rather than follow it.
@@ -76,7 +84,7 @@ def prepare_report_dir(project_root: str | Path) -> Path:
     root = fs.resolved(project_root)
     report_dir = fs.owned_dir(root / ".security_reports")
     _clear_stale_reports(report_dir)
-    _ignore_report_dir(root)
+    _ignore_outputs(root)
     return report_dir
 
 
@@ -119,21 +127,90 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
         process.wait()
 
 
+_GIT_GUARD: Final = (("core.fsmonitor", "false"), ("safe.bareRepository", "explicit"))
+"""Git config for every scanner, because Semgrep runs git in the project and the project can bring
+its own config. `core.fsmonitor` names a command git runs when it lists files. The second entry
+stops git from taking a directory that is merely shaped like a bare repository for one, whose index
+and excludes would otherwise pick the files Semgrep sees."""
+_GIT_NO_FETCH: Final = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
+"""Git also runs the project's `core.sshCommand`, to fetch an object that a partial clone lacks,
+even when it only lists files. The first variable turns that fetch off. The second allows no
+transport, for a git that does not know the first. A `protocol.allow` entry would not do: the
+project's own `protocol.ssh.allow` is more specific and wins."""
+
+
+def _guard_git(environment: dict[str, str]) -> None:
+    """Add `_GIT_NO_FETCH`, and `_GIT_GUARD` to the config git reads from the environment, which
+    outranks every file.
+
+    The last entry for a key wins, so the guard follows the caller's own. On a count such as `abc`
+    git refuses to run at all, so for anything but plain digits the guard starts at zero, which
+    drops the caller's entries."""
+    count = environment.get("GIT_CONFIG_COUNT", "")
+    plain = count.isascii() and count.isdigit() and len(count) < 10  # git's limit is an int
+    first = int(count) if plain else 0
+    for index, (key, value) in enumerate(_GIT_GUARD, start=first):
+        environment[f"GIT_CONFIG_KEY_{index}"] = key
+        environment[f"GIT_CONFIG_VALUE_{index}"] = value
+    environment["GIT_CONFIG_COUNT"] = str(first + len(_GIT_GUARD))
+    environment.update(_GIT_NO_FETCH)
+
+
+_CODE_PATHS: Final = {"PYTHONPATH": os.pathsep, "LD_LIBRARY_PATH": ":;"}
+"""Variables that say where a program loads code from, each with the characters that end an entry.
+Like PATH, an empty or relative entry means the directory a scanner is started in: the project."""
+
+
+def _drop_the_projects_code(environment: dict[str, str], project_root: Path) -> None:
+    for name, separators in _CODE_PATHS.items():
+        value = environment.pop(name, "")
+        if kept := fs.outside_entries(value, separators=separators, project_root=project_root):
+            environment[name] = kept
+
+
 def run_subprocess(
     args: list[str],
     *,
     cwd: Path,
     env_overrides: dict[str, str] | None = None,
     timeout: float | None = None,
+    project_root: Path | None = None,
 ) -> CommandResult:
-    """The production `CommandRunner`: hand the command line to the operating system."""
+    """The production `CommandRunner`: hand the command line to the operating system.
+
+    A bare program name is looked up here, never by the operating system, which would do it from
+    `cwd` and could find a file the project supplies. `project_root` says where the project starts
+    when `cwd` is a directory below it."""
     environment = os.environ.copy()
     if env_overrides is not None:
         environment.update(env_overrides)
+    _guard_git(environment)
+    _drop_the_projects_code(environment, project_root or cwd)
+    search = fs.search_path(environment, project_root=project_root or cwd)
+    environment["PATH"] = search.for_children()
+    # Windows searches the current directory before PATH unless this exists, whatever its value.
+    environment["NoDefaultCurrentDirectoryInExePath"] = "1"
+
+    executable: str | None = None
+    if Path(args[0]).name == args[0]:
+        match search.find(args[0]):
+            case fs.Program(path):
+                executable = str(path)
+            case fs.NoProgram(ignored):
+                warning = f"{args[0]} was not found on PATH."
+                if ignored is not None:
+                    warning += (
+                        f" Ignored {out.shown(str(ignored), 500)}: Warden starts no program from"
+                        " inside the scanned project or through a relative PATH entry."
+                    )
+                return CommandResult(returncode=None, warning=warning)
+            case _ as unreachable:
+                assert_never(unreachable)
 
     try:
         with subprocess.Popen(  # noqa: S603 - a list of arguments, never a shell string
             args,
+            executable=executable,
             cwd=str(cwd),
             env=environment,
             # Children can echo project text and targets outside _out. Reports go to files.
@@ -305,12 +382,15 @@ def run_scanner(
         cwd=command.cwd,
         env_overrides=command.env_overrides,
         timeout=timeout,
+        project_root=request.project_root,
     )
     if result.timed_out:
         # Stop any sibling writer before unlinking, even when unlinking may fail.
         cleanup_warning = None
         if command.on_timeout is not None:
-            cleanup = runner(command.on_timeout, cwd=command.cwd, timeout=30)
+            cleanup = runner(
+                command.on_timeout, cwd=command.cwd, timeout=30, project_root=request.project_root
+            )
             if cleanup.returncode != 0 or cleanup.timed_out:
                 cleanup_warning = f"could not confirm that the {scanner.label} container stopped."
         report.remove()

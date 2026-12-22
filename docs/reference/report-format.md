@@ -100,13 +100,14 @@ The Action selects version 2. Aggregating saved reports cannot establish executi
 | `exit_code` | Numeric gate result for the written report. A blocking finding wins even when coverage is incomplete. |
 | `unread_config` | Boolean. A requested or present config could not be read. |
 | `refused_targets` | Scanner labels for rejected or missing required targets. |
-| `outcomes` | Object keyed by attempted scanner label. Each entry has `returncode` (integer or null for a missing status), `accepted` and `valid_report` (booleans). Timed-out attempts also carry `timed_out: true`. |
+| `disabled` | Labels of the scanners that the config turned off, ZAP included. They do not make coverage incomplete. A ZAP that is enabled but has no target is in neither `disabled` nor `outcomes`. |
+| `outcomes` | Object keyed by attempted scanner label. Each entry has `returncode` (integer or null for a missing status), `accepted` and `valid_report` (booleans). Timed-out attempts also carry `timed_out: true`. A readable Semgrep report adds [`counts`](#semgrep-counts). |
 
 On timeout, `returncode` is null, `accepted` and `valid_report` are false
 and the scanner is absent from `tools_run`. The live audit ignores late
 writes from that attempt. Older version 2 reports omit `timed_out` even
 for timeouts, so a missing field alone cannot determine the reason for
-a null status. The standalone aggregator has no process history.
+a null status. They also omit `disabled` and `counts`. The standalone aggregator has no process history.
 
 Trivy coverage requires the integer `SchemaVersion` equal to `2` and
 `ArtifactType` equal to `"filesystem"` or `"repository"`. Trivy can label
@@ -116,12 +117,67 @@ makes coverage incomplete. Warden still counts readable findings.
 
 All report lists described here must contain objects. Semgrep must have
 `results`. If present, `errors` must contain only warning or informational
-diagnostics (`warning`, `warn` or `info`, case insensitive). Gitleaks writes
+diagnostics (`warning`, `warn` or `info`, case insensitive) of a type listed
+as accepted [below](#semgrep-diagnostics). Gitleaks writes
 an array. ZAP needs `site` and an `alerts` list for each site. A missing or unrecognized Trivy or Semgrep
 severity or ZAP risk code makes coverage incomplete. An explicit `UNKNOWN`
 severity remains valid. Findings from readable records still count even
 when a sibling fails validation. These checks do not certify every field,
 the number of files analyzed or the adequacy of the selected rules.
+
+#### Semgrep diagnostics
+
+Semgrep calls a rule that timed out a warning and still exits `0`, so Warden
+reads the `type` of each entry in `errors` as well as its `level`. This holds
+with the default rules and with `--semgrep-rules`.
+
+| Semgrep `type` | Meaning | Coverage |
+| --- | --- | --- |
+| `Timeout`, `Out of memory`, `Stack overflow`, `Too many matches`, `Internal matching error`, `Fixpoint timeout`, `Timeout during interfile analysis`, `OOM during interfile analysis` | A rule stopped early on a file, or Semgrep dropped findings it had made. | Incomplete |
+| `Lexical error`, `Syntax error`, `Other syntax error`, `PartialParsing` | Semgrep could not parse a file, or part of one. | Accepted |
+| `Missing plugin`, `Incompatible rule`, `IncompatibleRule`, `DependencyResolutionError`, `SemgrepWarning` | A rule needs another edition or version of Semgrep, or the entry is a notice. | Accepted |
+| Any other type, or none | The rules or the run failed, or the type is new to Warden. | Incomplete |
+
+One kind of `Internal matching error` is accepted as a parse failure: a rule
+that reads code inside a file, such as the `run:` steps of a workflow as Bash,
+met a step in another language. It skips that step and checks the others.
+
+Semgrep stops a rule on a file after 5 seconds and skips the remaining rules
+on that file after three timeouts, without naming them. It drops every finding
+in a file that has more than 10,000 matches of the loaded rules. An accepted
+entry can still hide a finding: nothing was checked in the code Semgrep
+could not parse. With `--semgrep-rules`, Semgrep itself runs with `--strict`
+and exits with an unaccepted status for a file it could not fully parse, so
+that run is incomplete.
+
+#### Semgrep counts
+
+`coverage.outcomes.Semgrep.counts` holds what `semgrep.json` says about how
+much was checked. Only `unfinished_rules` affects `complete`.
+
+| Field | Meaning |
+| --- | --- |
+| `files_scanned` | Files under `paths.scanned`: those that at least one loaded rule applies to, even if a rule then failed on them. Warden's own reports in the project are left out. `null` when the report does not list them. |
+| `files_not_fully_parsed` | Files with an accepted parse diagnostic, whether part of the file or all of it was unreadable. |
+| `unfinished_rules` | Entries of an unfinished type. The real number can be higher, because Semgrep does not name every rule it skipped. |
+| `data_flow_timeouts` | Entries under `time.fixpoint_timeouts`, described below. `null` when the report has no such list. |
+
+Zero files is not a failure: an empty project gives the same count as a
+`.semgrepignore` that hides everything. A count above zero does not show that
+code was scanned. The default rules include some for every kind of file, so a
+`.gitignore` or a `.warden.yaml` counts. Warden prints a line when the count is
+zero in a scan that did not fail, when a file was not fully parsed and when a
+data-flow analysis was given up. Files Semgrep skipped are in no count, because it lists them
+and the reason only in a verbose run, and Warden runs it with `--quiet`. By default it
+skips files over 1 MB and those its ignore files or built-in patterns match,
+such as `tests/`. Rules skipped for another edition or version are not counted either.
+
+Semgrep also limits its data-flow analysis of each function. It lists the
+functions it gave up on under `time.fixpoint_timeouts` in `semgrep.json`, not
+in `errors`, so the `Fixpoint timeout` row above does not cover them. A rule that
+follows data can miss a finding there, a Critical or High one included. They
+occur in ordinary code, depend on the speed of the machine and do not make
+coverage incomplete.
 
 ### `findings`
 
@@ -171,7 +227,7 @@ becomes `UNKNOWN`.
 
 Two per-tool rules are worth knowing:
 
-- **Semgrep** 1.189.0's severity names include `CRITICAL`, `ERROR`, `WARNING`,
+- **Semgrep**'s severity names include `CRITICAL`, `ERROR`, `WARNING`,
   `HIGH`, and `MEDIUM`. `CRITICAL` stays `CRITICAL`. `ERROR` and `HIGH` become
   `HIGH`. `WARNING` and `MEDIUM` become `MEDIUM`. A `CRITICAL`, `ERROR`, or `HIGH`
   finding fails the build.

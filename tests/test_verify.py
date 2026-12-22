@@ -221,5 +221,15 @@ exit 7""",
     assert report["coverage"]["exit_code"] == 3
     assert report["coverage"]["complete"] is False
     assert report["coverage"]["outcomes"] == {
-        "Semgrep": {"returncode": 7, "accepted": False, "valid_report": False}
+        "Semgrep": {
+            "returncode": 7,
+            "accepted": False,
+            "valid_report": False,
+            "counts": {
+                "files_scanned": None,
+                "files_not_fully_parsed": 0,
+                "unfinished_rules": 0,
+                "data_flow_timeouts": None,
+            },
+        }
     }

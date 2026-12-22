@@ -10,12 +10,14 @@ from typing import Final, LiteralString, assert_never
 
 from . import _fs as fs
 from ._json import as_mapping, decode_json, get_string, iter_list_items
-from ._models import Finding
+from ._models import Finding, ScanCounts
 from ._parsers import (
+    count_semgrep,
     parse_gitleaks,
     parse_semgrep,
     parse_trivy,
     parse_zap,
+    semgrep_unfinished_statuses,
     valid_gitleaks,
     valid_semgrep,
     valid_trivy,
@@ -192,7 +194,7 @@ def _build_semgrep_command(request: ScanRequest) -> Command:
             "--strict",
         ]
     args = [
-        fs.dependency_command("semgrep"),
+        fs.dependency_command("semgrep", project_root=request.project_root),
         "scan",
         *config,
         "--json",
@@ -276,6 +278,12 @@ class Scanner:
     Its report is filtered against `exclude_dirs` after the scan."""
     report_is_array: bool = False
     """Whether the report is a JSON array (Gitleaks) rather than a JSON object."""
+    counter: Callable[[object, frozenset[str]], ScanCounts] | None = None
+    """For a scanner whose report says how much it checked: how to read that, given the files that
+    are Warden's own. See `counts`."""
+    unfinished_statuses: Callable[[object], frozenset[int]] = lambda _: frozenset()
+    """For a scanner whose report names rules that did not finish: which exit statuses those alone
+    account for. With any other status, something else went wrong as well."""
 
     def __post_init__(self) -> None:
         # `key` is derived rather than stored so the two cannot drift apart, which only
@@ -300,6 +308,12 @@ class Scanner:
         """Whether `report` has the shape this scanner's parser reads, so its run counts."""
         return isinstance(report, list if self.report_is_array else dict)
 
+    def counts(self, report: object | None) -> ScanCounts | None:
+        """What `report` says about how much was checked, or `None` if it cannot say."""
+        if self.counter is None or not self.reads_report(report):
+            return None
+        return self.counter(report, _wardens_own_files())
+
 
 TRIVY: Final[Scanner] = Scanner(
     label="Trivy",
@@ -320,6 +334,8 @@ SEMGREP: Final[Scanner] = Scanner(
     valid_report=valid_semgrep,
     build_command=_build_semgrep_command,
     accepted_returncodes=frozenset({0, 1}),
+    counter=count_semgrep,
+    unfinished_statuses=semgrep_unfinished_statuses,
 )
 GITLEAKS: Final[Scanner] = Scanner(
     label="Gitleaks",
@@ -349,6 +365,17 @@ ZAP: Final[Scanner] = Scanner(
 # Order matters: it is the stage order, the order findings are collected in, and the
 # order `tools_run` is reported in.
 SCANNERS: Final[tuple[Scanner, ...]] = (TRIVY, SEMGREP, GITLEAKS, ZAP)
+
+
+def _wardens_own_files() -> frozenset[str]:
+    """What Warden writes into the project, as a scanner that runs there names it. An earlier
+    scanner's report is in place when a later one looks for files, and so is the last run's."""
+    names = [
+        name for scanner in SCANNERS for name in (scanner.report_file, *scanner.extra_artifacts)
+    ]
+    folders = {f".security_reports{separator}" for separator in ("/", os.sep)}
+    return frozenset({"security_audit.json", *(top + name for top in folders for name in names)})
+
 
 # The summary breakdown reads categories in their own order, which is deliberately not
 # the stage order. Each record therefore has `summary_order` instead of relying on a
