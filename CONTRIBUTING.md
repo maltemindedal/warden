@@ -112,7 +112,7 @@ Two dependency overrides in `[tool.uv]` affect resolution:
   uv lock --upgrade-package mcp==<version>
   ```
 
-- `wcmatch>=11.2,<12` addresses [GHSA-53pm-wgxf-c6qf](https://github.com/advisories/GHSA-53pm-wgxf-c6qf).
+- `wcmatch>=13.0.0,<14` addresses [GHSA-5fhc-4v76-7q52](https://github.com/advisories/GHSA-5fhc-4v76-7q52).
   Semgrep declares `wcmatch~=8.3`, so dependency checkers may flag this
   deliberate mismatch. Keep the range in `uv-tool-overrides.txt` in sync.
   The native installers pass it explicitly because `uv tool install`
