@@ -250,7 +250,7 @@ def test_native_and_locked_installs_require_the_patched_matcher() -> None:
     """uv tool install ignores project overrides, so both resolvers need the security floor."""
     project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     native = (REPO_ROOT / "uv-tool-overrides.txt").read_text(encoding="utf-8")
-    requirement = "wcmatch>=11.2,<12"
+    requirement = "wcmatch>=13.0.0,<14"
     assert requirement in project["tool"]["uv"]["override-dependencies"]
     assert requirement in native.splitlines()
 

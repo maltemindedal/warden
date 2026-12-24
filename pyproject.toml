@@ -30,8 +30,8 @@ default-groups = ["dev"]
 # semgrep 1.173.0 moved to mcp==1.29.0. This override replaces semgrep's pin, so uv.lock can hold
 # a newer mcp. CONTRIBUTING.md says how to put it back on the locked semgrep's requirement.
 # Semgrep constrains wcmatch to vulnerable 8.x releases. Keep its tested
-# glob API on the first patched minor for GHSA-53pm-wgxf-c6qf.
-override-dependencies = ["mcp>=1.28.1,<2", "wcmatch>=11.2,<12"]
+# glob API on the first patched major for GHSA-5fhc-4v76-7q52.
+override-dependencies = ["mcp>=1.28.1,<2", "wcmatch>=13.0.0,<14"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/warden"]
